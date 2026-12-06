@@ -1,9 +1,7 @@
 """Running one child process with a time limit and capped output, for every runner."""
 
-import contextlib
 import locale
 import os
-import signal
 import subprocess
 import threading
 import time
@@ -11,11 +9,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO
 
+from skeptic.runner._tree import STOP_WAIT_S, ProcessTree
 from skeptic.runner.base import Limits, RunResult
 
 READ_CHUNK_BYTES = 65536
 READER_JOIN_S = 5.0
-STOP_WAIT_S = 10.0
 
 
 def run_process(
@@ -25,7 +23,10 @@ def run_process(
     limits: Limits,
     on_timeout: Callable[[], None] = lambda: None,
 ) -> RunResult:
-    """Run ``argv``; at the time limit call ``on_timeout`` and kill the whole process tree."""
+    """Run ``argv``; at the time limit call ``on_timeout`` and kill the whole process tree.
+
+    Whether the child exits or times out, nothing it started keeps running afterwards.
+    """
     started = time.monotonic()
     process = subprocess.Popen(
         argv,
@@ -36,6 +37,7 @@ def run_process(
         stderr=subprocess.PIPE,
         start_new_session=os.name == "posix",
     )
+    tree = ProcessTree(process)
     stdout = _CappedReader(process.stdout, limits.output_bytes)
     stderr = _CappedReader(process.stderr, limits.output_bytes)
     try:
@@ -43,8 +45,11 @@ def run_process(
         status = "ok" if exit_code == 0 else "failed"
     except subprocess.TimeoutExpired:
         on_timeout()
-        _stop_tree(process)
         exit_code, status = None, "timeout"
+    finally:
+        tree.stop()
+        process.kill()
+        process.wait(timeout=STOP_WAIT_S)
     # A process the candidate detached can keep the pipes open; do not wait for it.
     stdout.join(READER_JOIN_S)
     stderr.join(READER_JOIN_S)
@@ -56,24 +61,6 @@ def run_process(
         stderr=stderr.text(),
         output_truncated=stdout.truncated or stderr.truncated,
     )
-
-
-def _stop_tree(process: subprocess.Popen) -> None:
-    """Kill the child and every process it started."""
-    if os.name == "nt":
-        taskkill = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "taskkill.exe"
-        subprocess.run(
-            [str(taskkill), "/F", "/T", "/PID", str(process.pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=STOP_WAIT_S,
-            check=False,
-        )
-    else:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-    process.kill()
-    process.wait(timeout=STOP_WAIT_S)
 
 
 class _CappedReader:

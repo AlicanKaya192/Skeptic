@@ -197,7 +197,7 @@ def test_failed_ledger_write_leaves_the_holdout_unopened(config, home, monkeypat
     seal(config, home)
     ledger_path = config.workspace / ".skeptic" / "ledger.jsonl"
 
-    def failing_write(self, event, data):
+    def failing_write(self, *_):
         raise OSError("disk full")
 
     with monkeypatch.context() as patch:

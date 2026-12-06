@@ -149,3 +149,40 @@ def test_entries_of_a_broken_chain_are_refused(ledger):
 
     with pytest.raises(LedgerIntegrityError):
         ledger.verified_entries()
+
+
+def crash_after_writing_the_line(ledger):
+    """Append one entry, then put the head back as if the process died before writing it."""
+    head_before = ledger.head_path.read_bytes()
+    ledger.append("eval", {"n": "lost head"})
+    ledger.head_path.write_bytes(head_before)
+
+
+def test_entry_written_before_a_crash_is_recovered(ledger):
+    ledger.append("eval", {"n": 1})
+    crash_after_writing_the_line(ledger)
+
+    assert ledger.verify_chain() is True
+    ledger.append("eval", {"n": 3})
+    assert ledger.verify_chain() is True
+    assert [entry["seq"] for entry in ledger.verified_entries()] == [1, 2, 3]
+
+
+def test_two_entries_beyond_the_head_are_not_recovered(ledger):
+    ledger.append("eval", {"n": 1})
+    head_before = ledger.head_path.read_bytes()
+    ledger.append("eval", {"n": 2})
+    ledger.append("eval", {"n": 3})
+    ledger.head_path.write_bytes(head_before)
+
+    assert ledger.verify_chain() is False
+
+
+def test_unsigned_entry_beyond_the_head_is_not_recovered(ledger):
+    ledger.append("eval", {"n": 1})
+    crash_after_writing_the_line(ledger)
+    entries = read_entries(ledger)
+    entries[-1]["data"] = {"n": "forged"}
+    write_entries(ledger, entries)
+
+    assert ledger.verify_chain() is False

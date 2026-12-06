@@ -47,8 +47,9 @@ class Ledger:
     def append(self, event: str, data: Mapping[str, object]) -> str:
         """Record ``event`` after the chain so far verifies; return the new entry's MAC."""
         with self._lock():
-            self._require_intact()
-            return self._append_unlocked(event, data)
+            # Chaining onto the last verified entry also repairs a head left behind by a
+            # crash: the new head is written right after the new line.
+            return self._append_unlocked(event, data, self._require_intact())
 
     def verified_entries(self) -> list[dict[str, object]]:
         """Entries in order, or LedgerIntegrityError if the chain does not verify."""
@@ -64,14 +65,15 @@ class Ledger:
     def _lock(self):
         return exclusive_lock(self.head_path.with_name(f"{self.head_path.name}.lock"))
 
-    def _require_intact(self) -> None:
-        if not self._chain_is_intact():
+    def _require_intact(self) -> _Head:
+        last = self._last_verified_entry()
+        if last is None:
             raise LedgerIntegrityError(
                 f"ledger {self.path} does not verify; it was changed outside Skeptic"
             )
+        return last
 
-    def _append_unlocked(self, event: str, data: Mapping[str, object]) -> str:
-        head = self._read_head()
+    def _append_unlocked(self, event: str, data: Mapping[str, object], head: _Head) -> str:
         entry: dict[str, object] = {
             "seq": head.seq + 1,
             "time": datetime.now(UTC).isoformat(),
@@ -91,17 +93,25 @@ class Ledger:
         return entry["mac"]
 
     def _chain_is_intact(self) -> bool:
+        return self._last_verified_entry() is not None
+
+    def _last_verified_entry(self) -> _Head | None:
+        """The last entry if the chain verifies, else None.
+
+        The chain must end at the recorded head, or one signed entry past it: an append
+        that wrote its line and died before the head. Forging that entry needs the key.
+        """
         try:
             head = self._read_head()
-            previous = _EMPTY_HEAD
+            before_last, last = _EMPTY_HEAD, _EMPTY_HEAD
             for line in self._read_lines():
                 entry = json.loads(line)
-                if not self._is_valid_successor(line, entry, previous):
-                    return False
-                previous = _Head(seq=entry["seq"], mac=entry["mac"])
+                if not self._is_valid_successor(line, entry, last):
+                    return None
+                before_last, last = last, _Head(seq=entry["seq"], mac=entry["mac"])
         except (OSError, ValueError, KeyError, TypeError):
-            return False
-        return previous == head
+            return None
+        return last if head in (last, before_last) else None
 
     def _is_valid_successor(self, line: str, entry: object, previous: _Head) -> bool:
         # Requiring the exact canonical text rules out duplicated keys and other

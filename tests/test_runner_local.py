@@ -218,3 +218,20 @@ def test_placeholder_text_inside_a_path_is_not_filled_again():
         r"C:\w{seed}\train.csv",
         "7",
     ]
+
+
+def test_processes_left_behind_after_a_normal_exit_are_stopped(workspace, data):
+    survivor_marker = workspace / "left-behind-survived"
+    grandchild = (
+        f"import time, pathlib; time.sleep({GRANDCHILD_SLEEP_S}); "
+        f"pathlib.Path({str(survivor_marker)!r}).touch()"
+    )
+    body = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+    started = time.monotonic()
+
+    result = run_script(workspace, data, body)
+
+    assert result.status == "ok"
+    assert time.monotonic() - started < READER_JOIN_S
+    time.sleep(GRANDCHILD_SLEEP_S + 1 - (time.monotonic() - started))
+    assert not survivor_marker.exists()
