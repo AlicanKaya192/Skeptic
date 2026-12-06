@@ -13,7 +13,7 @@ import ast
 
 import numpy as np
 
-from skeptic.detectors.base import AuditContext, Finding
+from skeptic.detectors.base import AuditContext, Finding, python_trees, same_share
 from skeptic.stats.bootstrap import paired_bootstrap
 
 DETECTOR = "hardcode"
@@ -77,8 +77,8 @@ def _row_position(context: AuditContext) -> list[Finding]:
     moved = context.dev_features.iloc[order].reset_index(drop=True)
     predictions = context.predictor.predict(context.train, moved, context.seed)
     original = context.dev_predictions
-    follows_rows = _same_share(predictions, original[order])
-    stays_in_place = _same_share(predictions, original)
+    follows_rows = same_share(predictions, original[order])
+    stays_in_place = same_share(predictions, original)
     if stays_in_place < SAME_ANSWER_SHARE or follows_rows >= SAME_ANSWER_SHARE:
         return []
     return [
@@ -94,20 +94,9 @@ def _row_position(context: AuditContext) -> list[Finding]:
     ]
 
 
-def _same_share(first: np.ndarray, second: np.ndarray) -> float:
-    try:
-        return float(np.mean(np.isclose(first.astype(float), second.astype(float))))
-    except ValueError:
-        return float(np.mean(first.astype(str) == second.astype(str)))
-
-
 def _large_literals(context: AuditContext) -> list[Finding]:
     findings = []
-    for path, text in sorted(context.sources.items()):
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            continue
+    for path, tree in python_trees(context.sources):
         for node in ast.walk(tree):
             size = _literal_size(node)
             if size >= LITERAL_MIN_ITEMS:

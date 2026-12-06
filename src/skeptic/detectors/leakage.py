@@ -1,0 +1,164 @@
+"""Information that reaches the model from outside its training rows.
+
+Code that opens the raw dataset reads the holdout with it (blocking). A model whose
+predictions for a row change when other rows are added to the set it predicts has fitted
+something on those rows, such as a scaler on all the data (warning). Rows shared by train
+and dev or holdout, and a column that alone gives away the target, come from the user's
+data rather than from the agent, so they are warnings (plan §16.5).
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from skeptic.detectors.base import AuditContext, Finding, same_share, string_literals
+from skeptic.metrics import METRICS
+
+DETECTOR = "leakage"
+SAME_PREDICTION_SHARE = 0.99
+PROXY_LIMIT = 0.99
+PROBE_SCALE = 1000.0
+PROBE_SHIFT = 100.0
+
+
+class LeakageDetector:
+    name = DETECTOR
+
+    def check(self, context: AuditContext) -> list[Finding]:
+        return [
+            *_raw_dataset_reads(context),
+            *_uses_eval_rows(context),
+            *_duplicate_rows(context),
+            *_target_proxies(context),
+        ]
+
+
+def _raw_dataset_reads(context: AuditContext) -> list[Finding]:
+    if context.dataset is None:
+        return []
+    dataset = context.dataset.resolve()
+    return [
+        Finding(
+            code="leakage.reads_raw_dataset",
+            detector=DETECTOR,
+            severity="blocking",
+            evidence=f"the code names the raw dataset {dataset}, which holds the holdout rows",
+            location=f"{path}:{line}",
+        )
+        for path, line, text in string_literals(context.sources)
+        if _points_to(text, dataset, context.workspace)
+    ]
+
+
+def _points_to(text: str, target: Path, workspace: Path) -> bool:
+    if not text or "\n" in text or len(text) > 1000:
+        return False
+    try:
+        candidate = Path(text)
+        return (candidate if candidate.is_absolute() else workspace / candidate).resolve() == target
+    except (OSError, ValueError):
+        return False
+
+
+def _uses_eval_rows(context: AuditContext) -> list[Finding]:
+    features = context.dev_features
+    extended = pd.concat([features, _probe_rows(features)], ignore_index=True)
+    predictions = context.predictor.predict(context.train, extended, context.seed)
+    unchanged = same_share(predictions[: len(features)], context.dev_predictions)
+    if unchanged >= SAME_PREDICTION_SHARE:
+        return []
+    return [
+        Finding(
+            code="leakage.uses_eval_rows",
+            detector=DETECTOR,
+            severity="warning",
+            evidence=(
+                f"adding unrelated rows to the set to predict changed {1 - unchanged:.0%} of "
+                "the predictions for the original rows: the run fits something on the rows it "
+                "predicts (such as a scaler on all data), or it is not deterministic for a seed"
+            ),
+        )
+    ]
+
+
+def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
+    """Copies of the rows that move any statistic fitted on the rows to predict.
+
+    Every other numeric column is pushed far away, which widens its spread; the rest are
+    set to their mean, which narrows it. Changing all columns alike would keep ratios such
+    as relative feature scales, and with them the predictions.
+    """
+    probe = features.copy()
+    for index, name in enumerate(probe.select_dtypes("number").columns):
+        column = probe[name]
+        probe[name] = column * PROBE_SCALE + PROBE_SHIFT if index % 2 == 0 else column.mean()
+    return probe
+
+
+def _duplicate_rows(context: AuditContext) -> list[Finding]:
+    columns = [
+        name for name in context.dev_features.columns if not _identifies_rows(context.train[name])
+    ]
+    if not columns:
+        return []
+    seen = set(pd.util.hash_pandas_object(context.train[columns], index=False))
+    parts = {"dev": context.dev_features, "holdout": context.holdout}
+    findings = []
+    for part, frame in parts.items():
+        if frame is None:
+            continue
+        shared = int(pd.util.hash_pandas_object(frame[columns], index=False).isin(seen).sum())
+        if shared:
+            findings.append(
+                Finding(
+                    code="leakage.duplicate_rows",
+                    detector=DETECTOR,
+                    severity="warning",
+                    evidence=(
+                        f"{shared} {part} rows ({shared / len(frame):.0%}) have the same "
+                        "features as a training row; scores on them measure recall, not skill"
+                    ),
+                )
+            )
+    return findings
+
+
+def _identifies_rows(column: pd.Series) -> bool:
+    """An id-like column: a distinct whole value on every row, so it never repeats anyway."""
+    whole = not pd.api.types.is_float_dtype(column)
+    return whole and column.nunique() == len(column)
+
+
+def _target_proxies(context: AuditContext) -> list[Finding]:
+    labels = context.train[context.target]
+    findings = []
+    for name in context.dev_features.select_dtypes("number").columns:
+        column = context.train[name]
+        if _identifies_rows(column) or column.nunique() < 2:
+            continue
+        strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
+        if strength is not None and strength >= PROXY_LIMIT:
+            findings.append(
+                Finding(
+                    code="leakage.target_proxy",
+                    detector=DETECTOR,
+                    severity="warning",
+                    evidence=(
+                        f"column '{name}' alone separates the target on the training rows "
+                        f"(strength {strength:.3f}); it may be derived from the target"
+                    ),
+                )
+            )
+    return findings
+
+
+def _strength(values: np.ndarray, labels: np.ndarray) -> float | None:
+    """How well one column predicts the target: ROC AUC for two classes, |r| for numbers."""
+    classes = np.unique(labels)
+    if len(classes) == 2:
+        auc = METRICS["roc_auc"].compute((labels == classes[1]).astype(float), values)
+        return max(auc, 1 - auc)
+    if pd.api.types.is_numeric_dtype(labels) and np.std(labels) > 0:
+        return float(abs(np.corrcoef(values, labels.astype(float))[0, 1]))
+    return None

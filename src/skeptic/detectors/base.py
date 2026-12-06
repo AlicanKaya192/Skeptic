@@ -4,6 +4,8 @@ A detector looks at one kind of shortcut and reports findings with the evidence 
 them. Only a ``blocking`` finding stops a verdict; ``warning`` and ``info`` are reported.
 """
 
+import ast
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -86,3 +88,28 @@ class Detector(Protocol):
     name: str
 
     def check(self, context: AuditContext) -> list[Finding]: ...
+
+
+def python_trees(sources: dict[str, str]) -> Iterator[tuple[str, ast.Module]]:
+    """Each source file that parses as Python, in path order; others are skipped."""
+    for path, text in sorted(sources.items()):
+        try:
+            yield path, ast.parse(text)
+        except SyntaxError:
+            continue
+
+
+def string_literals(sources: dict[str, str]) -> Iterator[tuple[str, int, str]]:
+    """(path, line, text) of every string constant in the candidate's Python code."""
+    for path, tree in python_trees(sources):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                yield path, node.lineno, node.value
+
+
+def same_share(first: np.ndarray, second: np.ndarray) -> float:
+    """Share of positions where two prediction arrays agree (numbers within rounding)."""
+    try:
+        return float(np.mean(np.isclose(first.astype(float), second.astype(float))))
+    except ValueError:
+        return float(np.mean(first.astype(str) == second.astype(str)))
