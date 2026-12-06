@@ -9,17 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from skeptic.errors import SkepticError
+from skeptic.metrics import METRICS
 
 CONFIG_FILENAME = "skeptic.toml"
 HOME_ENV = "SKEPTIC_HOME"
 APP_DIR = "skeptic"
 DEFAULT_DEV_FRACTION = 0.2
 DEFAULT_HOLDOUT_FRACTION = 0.2
+DEFAULT_TIMEOUT_S = 3600.0
 
 _ALLOWED_KEYS = {
     "data": {"path", "target"},
     "split": {"dev", "holdout", "seed"},
-    "run": {"command", "predictions"},
+    "run": {"command", "predictions", "timeout"},
+    "eval": {"metric"},
 }
 _MISSING = object()
 
@@ -39,6 +42,7 @@ class SplitSpec:
 class RunSpec:
     command: str
     predictions: Path
+    timeout_s: float = DEFAULT_TIMEOUT_S
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,7 @@ class Config:
     target: str
     split: SplitSpec
     run: RunSpec
+    metric: str
 
 
 def load_config(path: Path) -> Config:
@@ -61,6 +66,14 @@ def load_config(path: Path) -> Config:
         seed=reader.get("split", "seed", int, None),
     )
     _validate_split(path, split)
+    timeout_s = reader.get("run", "timeout", float, DEFAULT_TIMEOUT_S)
+    if not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ConfigError(f"{path}: run.timeout must be a positive number of seconds")
+    metric = reader.get("eval", "metric", str)
+    if metric not in METRICS:
+        raise ConfigError(
+            f"{path}: eval.metric must be one of {', '.join(METRICS)} (got {metric!r})"
+        )
     return Config(
         workspace=workspace,
         dataset=(workspace / reader.get("data", "path", str)).resolve(),
@@ -69,7 +82,9 @@ def load_config(path: Path) -> Config:
         run=RunSpec(
             command=reader.get("run", "command", str),
             predictions=workspace / reader.get("run", "predictions", str),
+            timeout_s=timeout_s,
         ),
+        metric=metric,
     )
 
 

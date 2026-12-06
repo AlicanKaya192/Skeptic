@@ -18,6 +18,10 @@ seed = 7
 [run]
 command = "python train.py"
 predictions = "out/predictions.csv"
+timeout = 120
+
+[eval]
+metric = "roc_auc"
 """
 
 MINIMAL_CONFIG = """
@@ -28,6 +32,9 @@ target = "churned"
 [run]
 command = "python train.py"
 predictions = "predictions.csv"
+
+[eval]
+metric = "accuracy"
 """
 
 
@@ -50,6 +57,8 @@ def test_valid_config_is_loaded(tmp_path):
     assert config.split.seed == 7
     assert config.run.command == "python train.py"
     assert config.run.predictions == workspace.resolve() / "out" / "predictions.csv"
+    assert config.run.timeout_s == 120
+    assert config.metric == "roc_auc"
 
 
 def test_split_section_is_optional(tmp_path):
@@ -57,6 +66,22 @@ def test_split_section_is_optional(tmp_path):
 
     assert (config.split.dev_fraction, config.split.holdout_fraction) == (0.2, 0.2)
     assert config.split.seed is None
+    assert config.run.timeout_s == 3600
+
+
+def test_unknown_metric_is_rejected_with_the_supported_names(tmp_path):
+    text = MINIMAL_CONFIG.replace('"accuracy"', '"f1"')
+
+    with pytest.raises(ConfigError, match=r"eval\.metric .*accuracy.*rmse"):
+        load_config(write_config(tmp_path / "project", text))
+
+
+@pytest.mark.parametrize("timeout", ["0", "-5", "nan"])
+def test_run_timeout_must_be_a_positive_number(tmp_path, timeout):
+    text = MINIMAL_CONFIG.replace("[eval]", f"timeout = {timeout}\n\n[eval]")
+
+    with pytest.raises(ConfigError, match=r"run\.timeout"):
+        load_config(write_config(tmp_path / "project", text))
 
 
 def test_missing_required_key_names_the_key(tmp_path):

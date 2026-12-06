@@ -88,6 +88,7 @@ class VaultManifest:
     skeptic_version: str
     created_at: str
     target: str
+    metric: str
     seed: int
     rows: dict[str, int]
     sha256: dict[str, str]
@@ -151,6 +152,7 @@ def _write_vault(
         skeptic_version=__version__,
         created_at=datetime.now(UTC).isoformat(),
         target=config.target,
+        metric=config.metric,
         seed=seed,
         rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
         sha256=digests,

@@ -316,3 +316,7 @@ def test_seal_interrupted_at_the_ledger_can_be_retried(config, home, monkeypatch
 
     assert read_manifest(config.workspace) == manifest
     assert project_ledger(config.workspace, home).verify_chain() is True
+
+
+def test_seal_fixes_the_metric_in_the_trusted_manifest(config, home):
+    assert seal(config, home).metric == "accuracy"
