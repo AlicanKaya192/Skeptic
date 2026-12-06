@@ -21,7 +21,7 @@ DEFAULT_TIMEOUT_S = 3600.0
 _ALLOWED_KEYS = {
     "data": {"path", "target"},
     "split": {"dev", "holdout", "seed"},
-    "run": {"command", "predictions", "timeout"},
+    "run": {"command", "predictions", "timeout", "image", "requirements"},
     "eval": {"metric"},
 }
 _MISSING = object()
@@ -43,6 +43,9 @@ class RunSpec:
     command: str
     predictions: Path
     timeout_s: float = DEFAULT_TIMEOUT_S
+    # Docker runner only: base image (None = Skeptic's default) and pip requirements file.
+    image: str | None = None
+    requirements: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,8 @@ def load_config(path: Path) -> Config:
             command=reader.get("run", "command", str),
             predictions=workspace / reader.get("run", "predictions", str),
             timeout_s=timeout_s,
+            image=reader.get("run", "image", str, None),
+            requirements=_optional_path(workspace, reader.get("run", "requirements", str, None)),
         ),
         metric=metric,
     )
@@ -100,6 +105,10 @@ def skeptic_home(environ: Mapping[str, str] | None = None) -> Path:
         return Path.home() / "Library" / "Application Support" / APP_DIR
     data_home = env.get("XDG_DATA_HOME")
     return (Path(data_home) if data_home else Path.home() / ".local" / "share") / APP_DIR
+
+
+def _optional_path(workspace: Path, value: str | None) -> Path | None:
+    return None if value is None else workspace / value
 
 
 def _read_toml(path: Path) -> dict[str, object]:

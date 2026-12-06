@@ -6,12 +6,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from skeptic import __version__
-from skeptic.config import CONFIG_FILENAME, load_config, skeptic_home
+from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
+from skeptic.runner.base import Runner
+from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, seal
 
+RUNNERS = ("local", "docker")
 SUCCESS_EXIT_CODE = 0
 USER_ERROR_EXIT_CODE = 1
 OUTPUT_TAIL_CHARS = 4000
@@ -43,6 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_SEED,
         help=f"seed passed to the command as {{seed}} (default: {DEFAULT_SEED})",
+    )
+    evaluate.add_argument(
+        "--runner",
+        choices=RUNNERS,
+        default=RUNNERS[0],
+        help="local: a child process on this machine; docker: a container with no network "
+        "(default: local)",
     )
     evaluate.set_defaults(handler=_eval)
     return parser
@@ -83,7 +93,7 @@ def _init(args: argparse.Namespace) -> int:
 
 def _eval(args: argparse.Namespace) -> int:
     config = load_config(args.config)
-    runner = LocalRunner()
+    runner = _make_runner(args.runner, config)
     outcome = run_dev_eval(config, skeptic_home(), runner, args.seed)
     if outcome.status == SCORED:
         isolation = "isolated" if runner.isolated else "not isolated"
@@ -95,6 +105,13 @@ def _eval(args: argparse.Namespace) -> int:
     print(f"skeptic: error: {_failure_reason(outcome, config.run.timeout_s)}", file=sys.stderr)
     _print_candidate_output(outcome)
     return USER_ERROR_EXIT_CODE
+
+
+def _make_runner(name: str, config: Config) -> Runner:
+    if name == "docker":
+        base = config.run.image or ImageSpec.default().base
+        return DockerRunner(ImageSpec(base, config.run.requirements))
+    return LocalRunner()
 
 
 def _failure_reason(outcome: EvalOutcome, timeout_s: float) -> str:

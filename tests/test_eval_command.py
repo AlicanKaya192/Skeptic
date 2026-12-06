@@ -5,6 +5,7 @@ import pytest
 
 from project_files import write_config_file, write_dataset
 from skeptic.cli import main
+from skeptic.runner.docker import engine_ready
 
 # x1 = index / 2 and the target is index % 2, so this rule is always right.
 PERFECT_CANDIDATE = """
@@ -177,3 +178,33 @@ def test_eval_before_init_asks_for_init(tmp_path, home, capsys):
 
     assert exit_code == 1
     assert "skeptic init" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not engine_ready(), reason="no Docker engine with Linux containers")
+def test_eval_in_docker_installs_requirements_and_reports_an_isolated_run(tmp_path, home, capsys):
+    workspace = tmp_path / "Masaüstü" / "çalışma alanı"
+    config_path = write_config_file(
+        workspace,
+        write_dataset(tmp_path / "raw" / "data.csv"),
+        command="python candidate.py",
+        run_extra='requirements = "requirements.txt"\n',
+    )
+    (workspace / "candidate.py").write_text(PERFECT_CANDIDATE, encoding="utf-8")
+    (workspace / "requirements.txt").write_text("pandas\n", encoding="utf-8")
+    assert main(["init", "--config", str(config_path)]) == 0
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--runner", "docker", "--config", str(config_path)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0, captured.err
+    assert "dev accuracy 1.0000 (eval #1, runner: docker, isolated)" in captured.out
+    [entry] = eval_entries(workspace)
+    assert (entry["data"]["runner"], entry["data"]["isolated"]) == ("docker", True)
+
+
+def test_unknown_runner_is_rejected(tmp_path, home):
+    _, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+
+    with pytest.raises(SystemExit):
+        main(["eval", "--runner", "cloud", "--config", str(config_path)])

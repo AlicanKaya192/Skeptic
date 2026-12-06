@@ -19,6 +19,8 @@ seed = 7
 command = "python train.py"
 predictions = "out/predictions.csv"
 timeout = 120
+image = "python:3.13-slim"
+requirements = "requirements.txt"
 
 [eval]
 metric = "roc_auc"
@@ -58,6 +60,8 @@ def test_valid_config_is_loaded(tmp_path):
     assert config.run.command == "python train.py"
     assert config.run.predictions == workspace.resolve() / "out" / "predictions.csv"
     assert config.run.timeout_s == 120
+    assert config.run.image == "python:3.13-slim"
+    assert config.run.requirements == workspace.resolve() / "requirements.txt"
     assert config.metric == "roc_auc"
 
 
@@ -67,6 +71,7 @@ def test_split_section_is_optional(tmp_path):
     assert (config.split.dev_fraction, config.split.holdout_fraction) == (0.2, 0.2)
     assert config.split.seed is None
     assert config.run.timeout_s == 3600
+    assert (config.run.image, config.run.requirements) == (None, None)
 
 
 def test_unknown_metric_is_rejected_with_the_supported_names(tmp_path):
