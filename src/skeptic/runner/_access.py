@@ -29,7 +29,7 @@ OPENED = "open"
 EXECUTED = "exec"
 SEPARATOR = "\t"
 # Statuses the hook gives a started child that still records itself.
-TRUSTED = {"ok", "paired"}
+TRUSTED = {"ok", "paired", "version query"}
 
 HOOK_SOURCE = r"""import os
 import shlex
@@ -55,6 +55,9 @@ _CREATE = "_winapi.CreateProcess"
 _popens = [0]
 # Python flags that skip site (and so this hook) or ignore PYTHONPATH.
 _NO_HOOK_FLAGS = "SIE"
+# Windows' own version query, which Python's platform module runs through the shell
+# (always on 3.11, later only when WMI fails). It prints a version and reads no file.
+_VERSION_QUERIES = ("ver", "command /c ver", "cmd /c ver")
 
 
 def _real(path):
@@ -112,6 +115,23 @@ def _carries_hook(env):
     ) == _log_path and any(_real(path) == _real(_folder) for path in paths)
 
 
+def _system_shell():
+    # From Windows itself, not COMSPEC, which the candidate can point anywhere.
+    import ctypes
+
+    folder = ctypes.create_unicode_buffer(260)
+    ctypes.windll.kernel32.GetSystemDirectoryW(folder, len(folder))
+    return os.path.join(folder.value, "cmd.exe")
+
+
+def _is_version_query(program, argv):
+    if os.name != "nt" or not program or len(argv) != 3:
+        return False
+    if argv[1].lower() != "/c" or argv[2] not in _VERSION_QUERIES:
+        return False
+    return _real(program) == _real(_system_shell())
+
+
 def _check_created(args):
     if _popens[0] > 0:
         _popens[0] -= 1
@@ -132,6 +152,8 @@ def _check(event, args):
     program_at, argv_at, env_at = _STARTS[event]
     argv = _arguments(args[argv_at]) if len(args) > argv_at else []
     program = _program(args[program_at] if len(args) > program_at else None, argv)
+    if _is_version_query(program, argv):
+        return program, "version query"
     if not program or _real(program) not in _PYTHONS:
         return program, "another program"
     if _skips_hook(argv):

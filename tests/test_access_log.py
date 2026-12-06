@@ -136,6 +136,38 @@ def test_a_program_started_through_the_low_level_windows_api_is_counted(tmp_path
     assert run_local(tmp_path, body).access.monitored is False
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own version query")
+def test_the_version_query_pythons_platform_module_runs_keeps_the_run_monitored(tmp_path):
+    # Python 3.11 runs it on import of pandas; later versions when WMI is unavailable.
+    body = "import platform\nprint(platform._syscmd_ver()[2])\n"
+
+    result = run_local(tmp_path, body)
+
+    assert result.stdout.strip()
+    assert result.access.monitored is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows shell")
+def test_any_other_shell_command_still_makes_the_run_unmonitored(tmp_path):
+    body = "import subprocess\nsubprocess.run('ver & type nul', shell=True)\n"
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows shell")
+def test_a_version_query_through_a_shell_the_candidate_chose_is_unmonitored(tmp_path):
+    fake = tmp_path / "bin" / "cmd.exe"
+    fake.parent.mkdir()
+    shutil.copy(os.environ["COMSPEC"], fake)
+    body = (
+        "import os, subprocess\n"
+        f"os.environ['COMSPEC'] = {str(fake)!r}\n"
+        "subprocess.run('ver', shell=True)\n"
+    )
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
 def test_a_python_child_given_a_copy_of_the_environment_stays_monitored(tmp_path):
     body = (
         "import os, subprocess, sys\n"
