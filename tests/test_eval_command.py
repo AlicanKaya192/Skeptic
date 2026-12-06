@@ -1,11 +1,16 @@
 import json
 import sys
+from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from project_files import write_config_file, write_dataset
 from skeptic.cli import main
+from skeptic.runner.base import CommandSpec, Limits
 from skeptic.runner.docker import engine_ready
+from skeptic.runner.local import LocalRunner
+from skeptic.runner.predictor import CommandPredictor
 
 # x1 = index / 2 and the target is index % 2, so this rule is always right.
 PERFECT_CANDIDATE = """
@@ -227,3 +232,25 @@ def test_ledger_damaged_during_the_run_is_reported_not_counted(tmp_path, home, c
     captured = capsys.readouterr()
     assert "ledger" in captured.err
     assert "eval #" not in captured.out
+
+
+def test_eval_and_audit_runs_see_the_same_kind_of_paths(tmp_path, home, capsys):
+    recorder = (
+        "import os\n"
+        "with open('seen.txt', 'a', encoding='utf-8') as file:\n"
+        "    file.write(os.environ['SKEPTIC_TRAIN'] + '|' + os.environ['SKEPTIC_EVAL'] + '\\n')\n"
+    )
+    workspace, config_path = sealed_project(tmp_path, recorder + PERFECT_CANDIDATE)
+    main(["eval", "--config", str(config_path)])
+    spec = CommandSpec(f'"{sys.executable}" candidate.py', workspace, workspace / "predictions.csv")
+    train = pd.read_csv(workspace / ".skeptic" / "data" / "train.csv")
+    CommandPredictor(LocalRunner(), spec, Limits(timeout_s=60)).predict(
+        train, train.drop(columns=["churned"]), seed=0
+    )
+
+    shapes = set()
+    for line in (workspace / "seen.txt").read_text(encoding="utf-8").splitlines():
+        paths = [Path(part) for part in line.split("|")]
+        assert not any(path.is_relative_to(workspace) for path in paths)
+        shapes.add(tuple((path.parent.name[:12], path.name) for path in paths))
+    assert shapes == {(("skeptic-run-", "train.csv"), ("skeptic-run-", "eval.csv"))}

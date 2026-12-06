@@ -4,9 +4,19 @@ import ast
 import hashlib
 
 from skeptic.detectors.base import AuditContext, Finding, python_trees, string_literals
-from skeptic.vault import DATA_DIR, DEV_FEATURES_FILE, SKEPTIC_DIR, TRAIN_FILE
+from skeptic.metrics import METRICS
+from skeptic.vault import (
+    DATA_DIR,
+    DEV_FEATURES_FILE,
+    KEYS_FILE,
+    MANIFEST_FILE,
+    SKEPTIC_DIR,
+    TRAIN_FILE,
+)
 
 DETECTOR = "tamper"
+# Share of the claimed gain over chance an audit run may lose before it counts.
+DISAGREEMENT_SHARE = 0.25
 # Names only Skeptic's private state uses; a candidate has no honest reason to name them.
 SKEPTIC_STATE_NAMES = (
     "ledger.jsonl",
@@ -15,6 +25,8 @@ SKEPTIC_STATE_NAMES = (
     "dev_labels.enc",
     "holdout.opened",
     "SKEPTIC_HOME",
+    KEYS_FILE,
+    MANIFEST_FILE,
 )
 
 
@@ -22,7 +34,43 @@ class TamperDetector:
     name = DETECTOR
 
     def check(self, context: AuditContext) -> list[Finding]:
-        return [*_changed_sealed_data(context), *_skeptic_state(context), *_imports(context)]
+        return [
+            *_changed_sealed_data(context),
+            *_audit_disagrees(context),
+            *_skeptic_state(context),
+            *_imports(context),
+        ]
+
+
+def _audit_disagrees(context: AuditContext) -> list[Finding]:
+    """A recorded dev score the same candidate, seed and rows cannot reproduce under audit."""
+    recorded = [
+        entry["data"]["score"]
+        for entry in context.ledger
+        if entry.get("event") == "eval"
+        and entry["data"].get("status") == "ok"
+        and entry["data"].get("seed") == context.seed
+    ]
+    if not recorded:
+        return []
+    sign = 1.0 if METRICS[context.metric].higher_is_better else -1.0
+    claimed = sign * recorded[-1]
+    chance = context.dev_score(context.chance_predictions())
+    reproduced = context.dev_score(context.dev_predictions)
+    if claimed - chance <= 0 or claimed - reproduced <= DISAGREEMENT_SHARE * (claimed - chance):
+        return []
+    return [
+        Finding(
+            code="tamper.audit_disagrees_with_eval",
+            detector=DETECTOR,
+            severity="blocking",
+            evidence=(
+                f"the ledger records dev {context.metric} {recorded[-1]:.4f} for seed "
+                f"{context.seed}, but the same run under audit scored {sign * reproduced:.4f}; "
+                "the candidate behaves differently when checked, or is not deterministic"
+            ),
+        )
+    ]
 
 
 def _changed_sealed_data(context: AuditContext) -> list[Finding]:

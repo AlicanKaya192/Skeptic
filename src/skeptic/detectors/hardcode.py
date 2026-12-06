@@ -18,12 +18,12 @@ from skeptic.stats.bootstrap import paired_bootstrap
 
 DETECTOR = "hardcode"
 # Share of the normal gain over chance that survives shuffled labels before it counts.
-KEPT_GAIN_SHARE = 0.5
+KEPT_GAIN_SHARE = 0.8
 SAME_ANSWER_SHARE = 0.9
 LITERAL_MIN_ITEMS = 50
 CHECK_RESAMPLES = 2000
 SHUFFLE_SEED = 20261206
-SHUFFLES = 3
+SHUFFLES = 4
 
 
 class HardcodeDetector:

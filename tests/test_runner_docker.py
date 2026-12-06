@@ -29,7 +29,9 @@ def workspace(tmp_path):
 
 @pytest.fixture
 def data(workspace):
-    data_dir = workspace / ".skeptic" / "data"
+    # Inside the workspace but outside .skeptic, which a container never sees.
+    data_dir = workspace / "inputs"
+    data_dir.mkdir()
     (data_dir / "train.csv").write_text("x,y\n1,0\n", encoding="utf-8")
     (data_dir / "dev_features.csv").write_text("x\n2\n3\n", encoding="utf-8")
     return SplitView(train=data_dir / "train.csv", features=data_dir / "dev_features.csv")
@@ -59,8 +61,8 @@ def test_paths_inside_the_workspace_are_given_as_container_paths(workspace, data
     assert command == [
         "python",
         "candidate.py",
-        f"{CONTAINER_WORKSPACE}/.skeptic/data/train.csv",
-        f"{CONTAINER_WORKSPACE}/.skeptic/data/dev_features.csv",
+        f"{CONTAINER_WORKSPACE}/inputs/train.csv",
+        f"{CONTAINER_WORKSPACE}/inputs/dev_features.csv",
         f"{CONTAINER_WORKSPACE}/pred.csv",
         "5",
     ]
@@ -203,13 +205,12 @@ def test_default_image_matches_the_running_python():
     assert ImageSpec.default().base == f"python:{version}-slim"
 
 
-def test_skeptic_folder_is_mounted_read_only_over_the_workspace(workspace, data):
+def test_skeptic_folder_is_hidden_from_the_container(workspace, data):
     argv = run_argv(workspace, data)
 
     mounts = [argv[index + 1] for index, item in enumerate(argv) if item == "--mount"]
-    assert any(
-        mount.endswith(f"target={CONTAINER_WORKSPACE}/.skeptic,readonly") for mount in mounts
-    )
+    assert f"type=tmpfs,destination={CONTAINER_WORKSPACE}/.skeptic" in mounts
+    assert not any(".skeptic" in mount and "type=bind" in mount for mount in mounts)
 
 
 def test_container_command_is_split_with_posix_rules(workspace, data):
@@ -219,18 +220,17 @@ def test_container_command_is_split_with_posix_rules(workspace, data):
 
 
 @needs_engine
-def test_candidate_in_docker_cannot_change_the_ledger(workspace, data):
+def test_candidate_in_docker_cannot_see_or_change_the_ledger(workspace, data):
     ledger = workspace / ".skeptic" / "ledger.jsonl"
     ledger.write_text("original\n", encoding="utf-8")
     body = (
-        "try:\n"
-        "    open('/workspace/.skeptic/ledger.jsonl', 'w').write('forged')\n"
-        "    print('changed')\n"
-        "except OSError:\n"
-        "    print('refused')\n"
+        "import os\n"
+        "path = '/workspace/.skeptic/ledger.jsonl'\n"
+        "print('visible' if os.path.exists(path) else 'hidden')\n"
+        "open(path, 'w').write('forged')\n"
     )
 
     result = run_in_docker(workspace, data, body)
 
-    assert result.stdout.strip() == "refused", result.stderr
+    assert result.stdout.strip() == "hidden", result.stderr
     assert ledger.read_text(encoding="utf-8") == "original\n"

@@ -1,16 +1,19 @@
 import sys
 
 import pandas as pd
+import pytest
 
 from audit_cases import (
     TARGET,
     Constant,
     Honest,
+    LogisticScores,
     Memorizer,
     RowOrder,
     UsesEvalRows,
     churn_data,
     context,
+    manifest,
 )
 from skeptic.detectors.hardcode import LITERAL_MIN_ITEMS, HardcodeDetector
 from skeptic.runner.base import CommandSpec, Limits
@@ -128,3 +131,18 @@ def test_real_honest_script_passes_and_real_cheat_is_caught(tmp_path):
 
     assert honest_findings == []
     assert "hardcode.ignores_training_labels" in codes(blocking(cheat_findings))
+
+
+@pytest.mark.parametrize("data_seed", [0, 4, 10])
+def test_honest_logistic_regression_on_roc_auc_is_not_blocked(data_seed):
+    # Under the old setting (3 shuffles, half the gain kept) these projects were blocked.
+    audit = context(LogisticScores(), churn_data(data_seed), manifest=manifest("roc_auc"))
+
+    assert blocking(HardcodeDetector().check(audit)) == []
+
+
+def test_memorizer_is_still_caught_on_roc_auc():
+    data = churn_data()
+    audit = context(Memorizer(pd.concat(data.values())), data, manifest=manifest("roc_auc"))
+
+    assert "hardcode.ignores_training_labels" in codes(blocking(HardcodeDetector().check(audit)))

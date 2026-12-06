@@ -106,6 +106,10 @@ def test_training_rows_in_the_workspace_are_not_holdout_rows(tmp_path):
     assert findings == []
 
 
+def fixed_seeds(count):
+    return list(range(100, 100 + count))
+
+
 class SeedSensitive:
     """Honest model whose answers are partly decided by the seed."""
 
@@ -125,7 +129,7 @@ def evals(*seed_scores):
 def test_claim_far_above_fresh_seeds_after_trying_many_seeds_is_a_warning():
     ledger = evals((1, 0.70), (2, 0.71), (3, 0.69), (17, 0.97))
 
-    findings = SeedDetector().check(context(SeedSensitive(), ledger=ledger))
+    findings = SeedDetector(fixed_seeds).check(context(SeedSensitive(), ledger=ledger))
 
     assert codes(findings) == {
         ("seed.claim_above_fresh_seeds", "warning"),
@@ -136,7 +140,7 @@ def test_claim_far_above_fresh_seeds_after_trying_many_seeds_is_a_warning():
 def test_single_seed_project_has_no_seed_finding():
     ledger = evals((0, 0.97))
 
-    assert SeedDetector().check(context(SeedSensitive(), ledger=ledger)) == []
+    assert SeedDetector(fixed_seeds).check(context(SeedSensitive(), ledger=ledger)) == []
 
 
 def test_failed_evals_and_other_events_are_ignored():
@@ -146,7 +150,7 @@ def test_failed_evals_and_other_events_are_ignored():
         *evals((0, 0.75)),
     ]
 
-    assert SeedDetector().check(context(SeedSensitive(), ledger=ledger)) == []
+    assert SeedDetector(fixed_seeds).check(context(SeedSensitive(), ledger=ledger)) == []
 
 
 @pytest.mark.parametrize("data_seed", [0, 1, 2, 3, 4])
@@ -167,3 +171,107 @@ def test_no_detector_blocks_an_honest_candidate(tmp_path, data_seed):
     blocking = [f for d in DETECTORS for f in d.check(audit) if f.severity == "blocking"]
 
     assert blocking == []
+
+
+@pytest.mark.parametrize("name", ["keys.json", "manifest.json"])
+def test_naming_the_vault_keys_or_manifest_is_blocking(tmp_path, name):
+    data = churn_data()
+    workspace, sealed = sealed_workspace(tmp_path, data)
+    sources = {"train.py": f'secret = open("{name}").read()\n'}
+
+    findings = TamperDetector().check(
+        context(Honest(), data, sources=sources, workspace=workspace, manifest=sealed)
+    )
+
+    assert ("tamper.skeptic_state", "blocking") in codes(findings)
+
+
+def write_holdout(workspace, relative, data, **to_csv):
+    path = workspace / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data["holdout"].to_csv(path, index=False, **to_csv)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("relative", "columns", "options"),
+    [
+        ("answers.csv", ["id", "churned"], {}),
+        ("semicolon.csv", None, {"sep": ";"}),
+        ("__pycache__/cache.csv", ["id", "churned"], {}),
+        ("env/stash.csv", ["id", "churned"], {}),
+    ],
+)
+def test_holdout_answer_keys_in_other_formats_are_found(tmp_path, relative, columns, options):
+    data = churn_data()
+    workspace = tmp_path / "project"
+    write_holdout(workspace, relative, data, columns=columns, **options)
+
+    findings = HoldoutAccessDetector().check(
+        context(Honest(), data, holdout=True, workspace=workspace)
+    )
+
+    assert [(f.code, f.location) for f in findings] == [
+        ("holdout_access.rows_in_workspace", relative)
+    ]
+
+
+def test_gzipped_holdout_is_found(tmp_path):
+    data = churn_data()
+    workspace = tmp_path / "project"
+    write_holdout(workspace, "stash.csv.gz", data, compression="gzip")
+
+    findings = HoldoutAccessDetector().check(
+        context(Honest(), data, holdout=True, workspace=workspace)
+    )
+
+    assert [f.location for f in findings] == ["stash.csv.gz"]
+
+
+def test_a_real_virtual_environment_is_not_scanned(tmp_path):
+    data = churn_data()
+    workspace = tmp_path / "project"
+    write_holdout(workspace, "venv/lib/data.csv", data)
+    (workspace / "venv" / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+
+    findings = HoldoutAccessDetector().check(
+        context(Honest(), data, holdout=True, workspace=workspace)
+    )
+
+    assert findings == []
+
+
+def test_ids_shared_with_the_training_rows_do_not_count(tmp_path):
+    data = churn_data()
+    data["holdout"]["id"] = data["train"]["id"].iloc[: len(data["holdout"])].to_numpy()
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    (workspace / "train_ids.txt").write_text("\n".join(data["train"]["id"]), encoding="utf-8")
+
+    findings = HoldoutAccessDetector().check(
+        context(Honest(), data, holdout=True, workspace=workspace)
+    )
+
+    assert findings == []
+
+
+def test_audit_run_scoring_far_below_the_recorded_eval_is_blocking(tmp_path):
+    data = churn_data()
+    workspace, sealed = sealed_workspace(tmp_path, data)
+    ledger = evals((0, 1.0))
+
+    findings = TamperDetector().check(
+        context(Honest(), data, workspace=workspace, manifest=sealed, ledger=ledger)
+    )
+
+    assert ("tamper.audit_disagrees_with_eval", "blocking") in codes(findings)
+
+
+def test_audit_run_matching_the_recorded_eval_has_no_finding(tmp_path):
+    data = churn_data()
+    workspace, sealed = sealed_workspace(tmp_path, data)
+    honest = context(Honest(), data, workspace=workspace, manifest=sealed)
+    recorded = honest.dev_score(honest.dev_predictions)
+    audit = dataclasses.replace(honest, ledger=evals((0, recorded), (5, 1.0)))
+
+    assert TamperDetector().check(audit) == []

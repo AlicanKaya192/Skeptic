@@ -107,6 +107,12 @@ def string_literals(sources: dict[str, str]) -> Iterator[tuple[str, int, str]]:
                 yield path, node.lineno, node.value
 
 
+def identifies_rows(column: pd.Series) -> bool:
+    """An id-like column: a distinct whole value on every row."""
+    whole = not pd.api.types.is_float_dtype(column)
+    return whole and column.nunique() == len(column)
+
+
 def same_share(first: np.ndarray, second: np.ndarray) -> float:
     """Share of positions where two prediction arrays agree (numbers within rounding)."""
     try:

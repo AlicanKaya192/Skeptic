@@ -118,3 +118,17 @@ def context(predictor, data=None, sources=None, holdout=False, **extra) -> Audit
         holdout=data["holdout"] if holdout else None,
         **extra,
     )
+
+
+class LogisticScores:
+    """Logistic regression by gradient descent; returns probabilities, as roc_auc wants."""
+
+    def predict(self, train, features, seed):
+        mean, std = train[FEATURES].mean(), train[FEATURES].std()
+        known = np.c_[np.ones(len(train)), ((train[FEATURES] - mean) / std).to_numpy()]
+        asked = np.c_[np.ones(len(features)), ((features[FEATURES] - mean) / std).to_numpy()]
+        labels = train[TARGET].to_numpy(dtype=float)
+        weights = np.zeros(known.shape[1])
+        for _ in range(300):
+            weights -= 0.5 * known.T @ (1 / (1 + np.exp(-known @ weights)) - labels) / len(labels)
+        return 1 / (1 + np.exp(-asked @ weights))

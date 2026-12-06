@@ -91,8 +91,9 @@ def docker_run_argv(
     mounts = [_bind(spec.workdir, CONTAINER_WORKSPACE)]
     skeptic_dir = spec.workdir / SKEPTIC_DIR
     if skeptic_dir.is_dir():
-        # The ledger and the split files stay out of the candidate's reach.
-        mounts.append(_bind(skeptic_dir, f"{CONTAINER_WORKSPACE}/{SKEPTIC_DIR}") + ",readonly")
+        # An empty folder over Skeptic's own: the ledger and the sealed splits stay out of
+        # sight, so the candidate cannot compare the rows it gets with the sealed ones.
+        mounts.append(f"type=tmpfs,destination={CONTAINER_WORKSPACE}/{SKEPTIC_DIR}")
     train = _container_path(data.train, spec.workdir, "train.csv", mounts)
     features = _container_path(data.features, spec.workdir, "eval.csv", mounts)
     predictions = _workspace_path(spec.predictions, spec.workdir)

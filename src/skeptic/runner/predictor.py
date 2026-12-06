@@ -1,10 +1,14 @@
 """Running the candidate's command on rows Skeptic chooses, for audits and reseeding.
 
-The rows are written to a temporary folder outside the workspace and passed through the
-usual {train} / {eval} protocol, so the candidate cannot tell an audit run from an eval.
+Every run, a dev eval as much as an audit, gets its rows the same way: copies in a fresh
+temporary folder outside the workspace, under the same file names. A candidate cannot
+tell an audit from an eval by its paths. In a local run it can still compare contents
+with the sealed files it can read; Docker hides those (plan §16.2, "not isolated").
 """
 
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +20,18 @@ from skeptic.runner.base import CommandSpec, Limits, Runner, RunnerError, SplitV
 
 TRAIN_FILE = "train.csv"
 EVAL_FILE = "eval.csv"
+STAGING_PREFIX = "skeptic-run-"
+LINE_END = "\n"
+
+
+@contextmanager
+def staged_rows(train: pd.DataFrame, features: pd.DataFrame) -> Iterator[SplitView]:
+    """The rows written to a fresh folder outside the workspace, removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix=STAGING_PREFIX) as folder:
+        view = SplitView(train=Path(folder, TRAIN_FILE), features=Path(folder, EVAL_FILE))
+        train.to_csv(view.train, index=False, lineterminator=LINE_END)
+        features.to_csv(view.features, index=False, lineterminator=LINE_END)
+        yield view
 
 
 class CommandPredictor:
@@ -25,12 +41,9 @@ class CommandPredictor:
         self._limits = limits
 
     def predict(self, train: pd.DataFrame, features: pd.DataFrame, seed: int) -> np.ndarray:
-        with tempfile.TemporaryDirectory(prefix="skeptic-audit-") as folder:
-            data = SplitView(train=Path(folder, TRAIN_FILE), features=Path(folder, EVAL_FILE))
-            train.to_csv(data.train, index=False, lineterminator="\n")
-            features.to_csv(data.features, index=False, lineterminator="\n")
-            before = file_state(self._spec.predictions)
-            result = self._runner.run(self._spec, data, seed, self._limits)
+        before = file_state(self._spec.predictions)
+        with staged_rows(train, features) as rows:
+            result = self._runner.run(self._spec, rows, seed, self._limits)
         if result.status != "ok":
             raise RunnerError(
                 f"an audit run of the candidate ended with status {result.status} "

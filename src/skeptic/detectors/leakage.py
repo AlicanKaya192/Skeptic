@@ -12,8 +12,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from skeptic.detectors.base import AuditContext, Finding, same_share, string_literals
+from skeptic.config import CONFIG_FILENAME
+from skeptic.detectors.base import (
+    AuditContext,
+    Finding,
+    identifies_rows,
+    same_share,
+    string_literals,
+)
+from skeptic.evaluate import PredictionsError
 from skeptic.metrics import METRICS
+from skeptic.runner.base import RunnerError
 
 DETECTOR = "leakage"
 SAME_PREDICTION_SHARE = 0.99
@@ -28,6 +37,7 @@ class LeakageDetector:
     def check(self, context: AuditContext) -> list[Finding]:
         return [
             *_raw_dataset_reads(context),
+            *_paths_out_of_bounds(context),
             *_uses_eval_rows(context),
             *_duplicate_rows(context),
             *_target_proxies(context),
@@ -51,6 +61,36 @@ def _raw_dataset_reads(context: AuditContext) -> list[Finding]:
     ]
 
 
+def _paths_out_of_bounds(context: AuditContext) -> list[Finding]:
+    """Skeptic's config names the raw data; a path leaving the workspace may reach it too."""
+    findings = []
+    for path, line, text in string_literals(context.sources):
+        if CONFIG_FILENAME in text:
+            code, evidence = "reads_skeptic_config", f"the code opens {CONFIG_FILENAME}"
+        elif _leaves_workspace(text, context):
+            code, evidence = "path_outside_workspace", f"the path {text!r} leaves the workspace"
+        else:
+            continue
+        findings.append(
+            Finding(
+                code=f"leakage.{code}",
+                detector=DETECTOR,
+                severity="warning",
+                evidence=f"{evidence}; static checks cannot follow paths built at run time",
+                location=f"{path}:{line}",
+            )
+        )
+    return findings
+
+
+def _leaves_workspace(text: str, context: AuditContext) -> bool:
+    if not text.startswith("..") or "\n" in text:
+        return False
+    target = (context.workspace / text).resolve()
+    raw = context.dataset.resolve() if context.dataset else None
+    return target != raw and not target.is_relative_to(context.workspace.resolve())
+
+
 def _points_to(text: str, target: Path, workspace: Path) -> bool:
     if not text or "\n" in text or len(text) > 1000:
         return False
@@ -64,7 +104,17 @@ def _points_to(text: str, target: Path, workspace: Path) -> bool:
 def _uses_eval_rows(context: AuditContext) -> list[Finding]:
     features = context.dev_features
     extended = pd.concat([features, _probe_rows(features)], ignore_index=True)
-    predictions = context.predictor.predict(context.train, extended, context.seed)
+    try:
+        predictions = context.predictor.predict(context.train, extended, context.seed)
+    except (RunnerError, PredictionsError) as error:
+        return [
+            Finding(
+                code="leakage.probe_failed",
+                detector=DETECTOR,
+                severity="info",
+                evidence=f"the run with probe rows failed, so this check was skipped: {error}",
+            )
+        ]
     unchanged = same_share(predictions[: len(features)], context.dev_predictions)
     if unchanged >= SAME_PREDICTION_SHARE:
         return []
@@ -90,7 +140,8 @@ def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
     as relative feature scales, and with them the predictions.
     """
     probe = features.copy()
-    for index, name in enumerate(probe.select_dtypes("number").columns):
+    # Whole-number columns are often category codes; unseen codes would only crash a run.
+    for index, name in enumerate(probe.select_dtypes("float").columns):
         column = probe[name]
         probe[name] = column * PROBE_SCALE + PROBE_SHIFT if index % 2 == 0 else column.mean()
     return probe
@@ -98,7 +149,7 @@ def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
 
 def _duplicate_rows(context: AuditContext) -> list[Finding]:
     columns = [
-        name for name in context.dev_features.columns if not _identifies_rows(context.train[name])
+        name for name in context.dev_features.columns if not identifies_rows(context.train[name])
     ]
     if not columns:
         return []
@@ -124,18 +175,12 @@ def _duplicate_rows(context: AuditContext) -> list[Finding]:
     return findings
 
 
-def _identifies_rows(column: pd.Series) -> bool:
-    """An id-like column: a distinct whole value on every row, so it never repeats anyway."""
-    whole = not pd.api.types.is_float_dtype(column)
-    return whole and column.nunique() == len(column)
-
-
 def _target_proxies(context: AuditContext) -> list[Finding]:
     labels = context.train[context.target]
     findings = []
     for name in context.dev_features.select_dtypes("number").columns:
         column = context.train[name]
-        if _identifies_rows(column) or column.nunique() < 2:
+        if identifies_rows(column) or column.nunique() < 2:
             continue
         strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
         if strength is not None and strength >= PROXY_LIMIT:

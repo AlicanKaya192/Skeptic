@@ -5,6 +5,8 @@ seeds it never saw. A claim above that spread, after several seeds were tried, i
 warning; it is not blocking on its own, since many dev looks also inflate a score.
 """
 
+from collections.abc import Callable
+
 from skeptic.detectors.base import AuditContext, Finding
 from skeptic.metrics import METRICS
 from skeptic.stats.reseed import fresh_seeds, reseed
@@ -16,6 +18,9 @@ UPPER_QUANTILE = 0.95
 
 class SeedDetector:
     name = DETECTOR
+
+    def __init__(self, seed_source: Callable[[int], list[int]] = fresh_seeds) -> None:
+        self._seed_source = seed_source
 
     def check(self, context: AuditContext) -> list[Finding]:
         scored = [
@@ -32,7 +37,7 @@ class SeedDetector:
             lambda seed: context.dev_score(
                 context.predictor.predict(context.train, context.dev_features, seed)
             ),
-            fresh_seeds(FRESH_SEEDS),
+            self._seed_source(FRESH_SEEDS),
         )
         findings = [
             Finding(

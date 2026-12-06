@@ -8,10 +8,13 @@ the number of looks at the dev set is known when the final gain is judged.
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
+
 from skeptic._files import file_state
 from skeptic.config import Config, ConfigError
 from skeptic.evaluate import PredictionsError, evaluate, read_predictions
-from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult, SplitView
+from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult
+from skeptic.runner.predictor import staged_rows
 from skeptic.vault import open_dev, project_ledger
 
 DEFAULT_SEED = 0
@@ -43,12 +46,14 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
 
     predictions = config.run.predictions
     before = file_state(predictions)
-    result = runner.run(
-        CommandSpec(config.run.command, config.workspace, predictions),
-        SplitView(train=dev.train, features=dev.features),
-        seed,
-        Limits(timeout_s=config.run.timeout_s),
-    )
+    # Staged like every audit run, so the candidate cannot tell the two apart by path.
+    with staged_rows(pd.read_csv(dev.train), pd.read_csv(dev.features)) as rows:
+        result = runner.run(
+            CommandSpec(config.run.command, config.workspace, predictions),
+            rows,
+            seed,
+            Limits(timeout_s=config.run.timeout_s),
+        )
     status, score, problem = result.status, None, None
     if result.status == SCORED:
         try:

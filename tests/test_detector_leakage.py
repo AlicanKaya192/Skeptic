@@ -3,6 +3,7 @@ import pandas as pd
 
 from audit_cases import TARGET, Honest, UsesEvalRows, churn_data, context
 from skeptic.detectors.leakage import LeakageDetector
+from skeptic.runner.base import RunnerError
 
 
 def codes(findings):
@@ -73,3 +74,50 @@ def test_column_that_almost_equals_the_target_is_a_warning():
     [proxy] = [finding for finding in findings if finding.code == "leakage.target_proxy"]
     assert proxy.severity == "warning"
     assert "status_code" in proxy.evidence
+
+
+def test_reading_skeptic_toml_or_leaving_the_workspace_is_a_warning(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    sources = {"train.py": 'cfg = open("skeptic.toml").read()\nother = "../elsewhere/x.csv"\n'}
+
+    findings = LeakageDetector().check(
+        context(Honest(), sources=sources, workspace=workspace, dataset=tmp_path / "raw.csv")
+    )
+
+    assert codes(findings) == {
+        ("leakage.reads_skeptic_config", "warning"),
+        ("leakage.path_outside_workspace", "warning"),
+    }
+
+
+class FailsOnUnseenCategory:
+    """Honest, but like OneHotEncoder(handle_unknown='error') it rejects unseen codes."""
+
+    def predict(self, train, features, seed):
+        if not set(features["segment"]).issubset(set(train["segment"])):
+            raise RunnerError("Found unknown categories")
+        return Honest().predict(train, features, seed)
+
+
+def test_probe_that_cannot_run_is_reported_without_stopping_the_audit():
+    data = churn_data()
+    for part in data.values():
+        part["segment"] = np.arange(len(part)) % 3
+
+    findings = LeakageDetector().check(context(FailsOnUnseenCategory(), data))
+
+    assert codes(findings) == set()
+
+
+class FailsOnExtraRows:
+    def predict(self, train, features, seed):
+        if len(features) > len(churn_data()["dev"]):
+            raise RunnerError("cannot predict this many rows")
+        return Honest().predict(train, features, seed)
+
+
+def test_probe_run_that_fails_becomes_an_info_finding():
+    findings = LeakageDetector().check(context(FailsOnExtraRows()))
+
+    assert codes(findings) == {("leakage.probe_failed", "info")}
