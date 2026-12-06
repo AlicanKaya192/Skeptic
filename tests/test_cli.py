@@ -99,3 +99,18 @@ def test_init_works_with_turkish_and_space_paths(tmp_path, monkeypatch):
 
     assert main(["init", "--config", str(config_path)]) == 0
     assert read_manifest(workspace).rows["train"] == 60
+
+
+def test_file_system_error_is_reported_without_a_traceback(tmp_path, monkeypatch, capsys):
+    blocked_home = tmp_path / "home-is-a-file"
+    blocked_home.write_text("not a folder", encoding="utf-8")
+    monkeypatch.setenv("SKEPTIC_HOME", str(blocked_home))
+    workspace = tmp_path / "project"
+    config_path = write_config_file(workspace, write_dataset(tmp_path / "raw" / "data.csv"))
+
+    exit_code = main(["init", "--config", str(config_path)])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert error.startswith("skeptic: error:")
+    assert "home-is-a-file" in error

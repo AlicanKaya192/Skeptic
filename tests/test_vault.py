@@ -7,6 +7,7 @@ import pytest
 
 from project_files import ROWS, TARGET, write_config_file, write_dataset
 from skeptic.config import load_config
+from skeptic.ledger import Ledger
 from skeptic.vault import (
     AlreadySealedError,
     DatasetError,
@@ -298,3 +299,20 @@ def test_turkish_and_space_paths_seal_and_open(tmp_path):
     seal(config, home)
 
     assert len(open_once(config.workspace, home, "c1").frame) == 20
+
+
+def test_seal_interrupted_at_the_ledger_can_be_retried(config, home, monkeypatch):
+    def broken_append(self, event, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text('{"half": "written"}\n', encoding="utf-8")
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Ledger, "append", broken_append)
+        with pytest.raises(OSError):
+            seal(config, home)
+
+    manifest = seal(config, home)
+
+    assert read_manifest(config.workspace) == manifest
+    assert project_ledger(config.workspace, home).verify_chain() is True

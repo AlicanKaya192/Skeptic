@@ -9,13 +9,14 @@ can still forge the chain; that limit is part of the threat model.
 import hashlib
 import hmac
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from skeptic import __version__
-from skeptic._files import atomic_write_bytes
+from skeptic._files import atomic_write_bytes, exclusive_lock
 
 GENESIS_MAC = "0" * 64
 
@@ -36,7 +37,11 @@ class Ledger:
         self._key = key
 
     def append(self, event: str, data: Mapping[str, object]) -> str:
-        """Record ``event`` and return the new entry's MAC."""
+        """Record ``event`` and return the new entry's MAC; safe across processes."""
+        with exclusive_lock(self.head_path.with_name(f"{self.head_path.name}.lock")):
+            return self._append_unlocked(event, data)
+
+    def _append_unlocked(self, event: str, data: Mapping[str, object]) -> str:
         head = self._read_head()
         entry: dict[str, object] = {
             "seq": head.seq + 1,
@@ -51,6 +56,8 @@ class Ledger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8", newline="\n") as file:
             file.write(_canonical(entry) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
         self._write_head(_Head(seq=entry["seq"], mac=entry["mac"]))
         return entry["mac"]
 

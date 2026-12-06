@@ -1,5 +1,6 @@
 import json
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -106,3 +107,17 @@ def test_malformed_line_fails_verification(ledger):
         file.write("not json\n")
 
     assert ledger.verify_chain() is False
+
+
+def test_concurrent_appends_keep_one_unbroken_chain(ledger):
+    writers, appends_each = 8, 25
+
+    def write_many(writer):
+        for number in range(appends_each):
+            ledger.append("eval", {"writer": writer, "n": number})
+
+    with ThreadPoolExecutor(max_workers=writers) as pool:
+        list(pool.map(write_many, range(writers)))
+
+    assert ledger.verify_chain() is True
+    assert len(read_entries(ledger)) == writers * appends_each

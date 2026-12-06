@@ -45,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         args.handler(args)
-    except SkepticError as error:
+    except (SkepticError, OSError) as error:
         print(f"skeptic: error: {error}", file=sys.stderr)
         return USER_ERROR_EXIT_CODE
     return 0

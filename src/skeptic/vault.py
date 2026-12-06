@@ -158,12 +158,22 @@ def _write_vault(
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.
     atomic_write_bytes(secret_dir / MANIFEST_FILE, manifest_text)
-    atomic_write_bytes(_manifest_path(config.workspace), manifest_text)
-    _ledger(config.workspace, secret_dir, keys).append(
+    ledger = _ledger(config.workspace, secret_dir, keys)
+    _set_aside_unsealed_ledger(ledger.path)
+    ledger.append(
         "vault_sealed",
         {"project_id": project_id, "seed": seed, "rows": manifest.rows, "sha256": digests},
     )
+    # Written last: a workspace manifest means the seal finished.
+    atomic_write_bytes(_manifest_path(config.workspace), manifest_text)
     return manifest
+
+
+def _set_aside_unsealed_ledger(path: Path) -> None:
+    """Keep, under another name, a ledger left by a seal that never finished."""
+    if path.exists():
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        path.rename(path.with_name(f"ledger.unsealed-{stamp}.jsonl"))
 
 
 def open_once(workspace: Path, home: Path, candidate_id: str) -> HoldoutData:
