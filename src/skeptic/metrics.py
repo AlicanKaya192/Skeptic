@@ -14,6 +14,8 @@ class Metric:
     needs_numbers: bool
     # (y_true, y_pred) -> score; inputs are already checked for length and missing values.
     compute: Callable[[np.ndarray, np.ndarray], float]
+    # Undefined unless every class is present, so resampling must keep each class's count.
+    needs_every_class: bool = False
 
 
 def _accuracy(y_true: np.ndarray, y_pred: np.ndarray) -> float:
@@ -50,7 +52,13 @@ METRICS: dict[str, Metric] = {
     metric.name: metric
     for metric in (
         Metric("accuracy", higher_is_better=True, needs_numbers=False, compute=_accuracy),
-        Metric("roc_auc", higher_is_better=True, needs_numbers=True, compute=_roc_auc),
+        Metric(
+            "roc_auc",
+            higher_is_better=True,
+            needs_numbers=True,
+            compute=_roc_auc,
+            needs_every_class=True,
+        ),
         Metric("rmse", higher_is_better=False, needs_numbers=True, compute=_rmse),
         Metric("mae", higher_is_better=False, needs_numbers=True, compute=_mae),
     )
