@@ -46,7 +46,8 @@ def test_time_split_puts_the_latest_rows_in_holdout_and_the_earliest_in_train(tm
 
 
 def test_group_split_keeps_each_group_in_one_part(tmp_path):
-    dataset = dataset_with(tmp_path, customer_id=[f"c{index // 4}" for index in range(ROWS)])
+    # Groups of 7 rows: a 40-row holdout cannot end on a group boundary by luck.
+    dataset = dataset_with(tmp_path, customer_id=[f"c{index // 7}" for index in range(ROWS)])
 
     train, dev, holdout = sealed(tmp_path, dataset, group_column="customer_id")
 
