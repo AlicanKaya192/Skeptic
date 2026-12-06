@@ -23,6 +23,7 @@ _ALLOWED_KEYS = {
     "split": {"dev", "holdout", "seed", "time_column", "group_column"},
     "run": {"command", "predictions", "timeout", "image", "requirements"},
     "eval": {"metric", "pretrained"},
+    "verify": {"baseline"},
 }
 _MISSING = object()
 
@@ -61,6 +62,8 @@ class Config:
     metric: str
     # The model may know the task before training (transfer learning); fixed at seal.
     pretrained: bool = False
+    # Command the gain is measured against; None = a constant prediction. Fixed at seal.
+    baseline: str | None = None
 
 
 def load_config(path: Path) -> Config:
@@ -98,6 +101,7 @@ def load_config(path: Path) -> Config:
         ),
         metric=metric,
         pretrained=reader.get("eval", "pretrained", bool, False),
+        baseline=reader.get("verify", "baseline", str, None),
     )
 
 

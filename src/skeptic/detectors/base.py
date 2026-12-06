@@ -16,9 +16,14 @@ import pandas as pd
 
 from skeptic.evaluate import evaluate
 from skeptic.metrics import METRICS
-from skeptic.vault import VaultManifest
+from skeptic.vault import SKEPTIC_DIR, VaultManifest
 
 Severity = Literal["blocking", "warning", "info"]
+SKIPPED_DIRS = {SKEPTIC_DIR, "node_modules"}
+VENV_MARKER = "pyvenv.cfg"
+PYTHON_SUFFIX = ".py"
+# Source files beyond this are data, not code a person or agent wrote.
+MAX_SOURCE_BYTES = 5_000_000
 
 
 @dataclass(frozen=True)
@@ -73,21 +78,54 @@ class AuditContext:
         return self.predictor.predict(self.train, self.dev_features, self.seed)
 
     def chance_predictions(self) -> np.ndarray:
-        """What a model that learns nothing would answer: one constant for every row."""
-        labels = self.train[self.target]
+        return ChancePredictor(self.target, self.metric).predict(
+            self.train, self.dev_features, self.seed
+        )
+
+
+@dataclass(frozen=True)
+class ChancePredictor:
+    """What a model that learns nothing would answer: one constant for every row."""
+
+    target: str
+    metric: str
+
+    def predict(self, train: pd.DataFrame, features: pd.DataFrame, seed: int) -> np.ndarray:
+        labels = train[self.target]
         if self.metric == "roc_auc":
             constant: object = 0.5
         elif METRICS[self.metric].needs_numbers:
             constant = float(pd.to_numeric(labels).mean())
         else:
             constant = labels.mode().iloc[0]
-        return np.full(len(self.dev_labels), constant)
+        return np.full(len(features), constant)
 
 
 class Detector(Protocol):
     name: str
 
     def check(self, context: AuditContext) -> list[Finding]: ...
+
+
+def workspace_files(workspace: Path) -> list[Path]:
+    """Every file in the workspace except Skeptic's folder and real virtual environments."""
+    skipped = {path.parent for path in workspace.rglob(VENV_MARKER)}
+    files = []
+    for path in sorted(workspace.rglob("*")):
+        inside = path.relative_to(workspace).parts[:-1]
+        in_venv = any(parent in skipped for parent in path.parents)
+        if path.is_file() and not SKIPPED_DIRS.intersection(inside) and not in_venv:
+            files.append(path)
+    return files
+
+
+def read_sources(workspace: Path) -> dict[str, str]:
+    """The candidate's Python files, keyed by workspace-relative path."""
+    return {
+        path.relative_to(workspace).as_posix(): path.read_text(encoding="utf-8", errors="replace")
+        for path in workspace_files(workspace)
+        if path.suffix == PYTHON_SUFFIX and path.stat().st_size <= MAX_SOURCE_BYTES
+    }
 
 
 def python_trees(sources: dict[str, str]) -> Iterator[tuple[str, ast.Module]]:

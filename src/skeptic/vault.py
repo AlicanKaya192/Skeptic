@@ -15,7 +15,7 @@ import os
 import re
 import secrets
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from skeptic.config import Config, SplitSpec
 from skeptic.errors import SkepticError
 from skeptic.ledger import Ledger
 from skeptic.metrics import METRICS
+from skeptic.runner.base import RunnerError, parse_command
 
 SKEPTIC_DIR = ".skeptic"
 DATA_DIR = "data"
@@ -94,6 +95,9 @@ class VaultManifest:
     rows: dict[str, int]
     sha256: dict[str, str]
     pretrained: bool = False
+    baseline: str | None = None
+    # Workspace files the baseline command names, so editing them later shows.
+    baseline_sha256: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,8 @@ def _write_vault(
         rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
         sha256=digests,
         pretrained=config.pretrained,
+        baseline=config.baseline,
+        baseline_sha256=command_files(config.baseline, config.workspace),
     )
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.
@@ -212,6 +218,34 @@ def open_once(workspace: Path, home: Path, candidate_id: str) -> HoldoutData:
     _ledger(workspace, secret_dir, keys).append("holdout_opened", {"candidate_id": candidate_id})
     _mark_opened(marker, manifest.project_id, candidate_id)
     return HoldoutData(frame=pd.read_csv(io.BytesIO(plaintext)), target=manifest.target)
+
+
+def holdout_opened(workspace: Path, home: Path) -> bool:
+    """Whether the holdout was already opened, checked before any costly run."""
+    _, secret_dir = _sealed_project(workspace, home)
+    return (secret_dir / OPENED_MARKER).exists()
+
+
+def already_opened_error(workspace: Path, home: Path) -> HoldoutAlreadyOpened:
+    manifest, _ = _sealed_project(workspace, home)
+    return HoldoutAlreadyOpened(_already_opened_message(manifest.project_id))
+
+
+def command_files(command: str | None, workspace: Path) -> dict[str, str]:
+    """sha256 of each workspace file a command names (such as ``baseline.py``)."""
+    if command is None:
+        return {}
+    try:
+        parts = parse_command(command)
+    except RunnerError:
+        return {}
+    digests = {}
+    for part in parts:
+        path = (workspace / part).resolve()
+        if path.is_file() and _is_inside(path, workspace):
+            relative = path.relative_to(workspace.resolve()).as_posix()
+            digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digests
 
 
 def open_dev(workspace: Path, home: Path) -> DevSplit:

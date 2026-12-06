@@ -2,10 +2,18 @@
 
 Before each local run a ``sitecustomize.py`` is written to a fresh folder that goes first
 on PYTHONPATH. Python imports it at start-up, before any candidate code, and it installs
-an audit hook (PEP 578) that appends every opened file and every started process to a
+an audit hook (PEP 578) that appends every opened file and every started program to a
 log. Hooks cannot be removed once installed, and child Python processes inherit the
-environment, so they are recorded too. A run that never loads the hook, such as a
-program that is not Python or ``python -S``, is reported as not monitored.
+environment, so they are recorded too.
+
+A run is monitored only when every program it started can be trusted to record itself.
+The hook checks each child where it is started: it must be the same Python interpreter
+(by resolved path, not by name), without a flag that skips the hook (``-S``, ``-I``,
+``-E``), and with an environment that still carries the hook. A shell or any other
+program would read files that nothing records. As a second check every started child
+must have written its own start line. Code that calls the operating system directly
+(ctypes, ``_winapi``) or rewrites the log is not covered: a local verdict stays "not
+isolated", and Docker is the isolated way to verify.
 """
 
 from dataclasses import dataclass
@@ -18,20 +26,114 @@ STARTED = "start"
 OPENED = "open"
 EXECUTED = "exec"
 SEPARATOR = "\t"
+# On Windows subprocess.Popen also raises this lower-level event for the same child.
+CREATE_PROCESS = "_winapi.CreateProcess"
+POPEN = "subprocess.Popen"
+# Statuses the hook gives a started child that still records itself.
+TRUSTED = {"ok", "counted"}
 
-HOOK_SOURCE = """\
-import os
+HOOK_SOURCE = r"""import os
+import shlex
+import shutil
 import sys
 
 _folder = os.path.dirname(os.path.abspath(__file__))
 _log_path = os.environ.get("SKEPTIC_ACCESS_LOG")
 _SKIPPED = (".py", ".pyc", ".pyd", ".so", ".dll")
+# Events that start a program: positions of the program, its arguments and environment.
+_STARTS = {
+    "subprocess.Popen": (0, 1, 3),
+    "os.exec": (0, 1, 2),
+    "os.spawn": (1, 2, 3),
+    "os.posix_spawn": (0, 1, 2),
+}
+# Through a shell or the desktop: whatever runs there is not recorded.
+_SHELLS = ("os.system", "os.startfile")
+# Popen's lower-level twin on Windows, also used directly by multiprocessing. It reports
+# no usable arguments, so its children are only counted against their start lines.
+_COUNTED = ("_winapi.CreateProcess",)
+# Python flags that skip site (and so this hook) or ignore PYTHONPATH.
+_NO_HOOK_FLAGS = "SIE"
+
+
+def _real(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+_PYTHONS = {_real(p) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
+
+
+def _text(value):
+    return os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else None
+
+
+def _arguments(value):
+    if isinstance(value, (list, tuple)):
+        return [_text(item) or "" for item in value]
+    text = _text(value)
+    if not text:
+        return []
+    return [part.strip('"') for part in shlex.split(text, posix=os.name != "nt")]
+
+
+def _program(value, argv):
+    program = _text(value) or (argv[0] if argv else "")
+    if program and not os.path.dirname(program):
+        program = shutil.which(program) or program
+    return program
+
+
+def _skips_hook(argv):
+    tokens = iter(argv[1:])
+    for token in tokens:
+        if not token.startswith("-") or token == "-" or token.startswith("--"):
+            return False
+        letters = token[1:]
+        if letters[0] in "XW":
+            if len(letters) == 1:
+                next(tokens, None)
+            continue
+        for letter in letters:
+            if letter in "cm":
+                return False
+            if letter in _NO_HOOK_FLAGS:
+                return True
+    return False
+
+
+def _carries_hook(env):
+    if env is None:
+        env = os.environ
+    values = {(_text(key) or "").upper(): _text(value) for key, value in env.items()}
+    paths = [path for path in (values.get("PYTHONPATH") or "").split(os.pathsep) if path]
+    return values.get(
+        "SKEPTIC_ACCESS_LOG"
+    ) == _log_path and any(_real(path) == _real(_folder) for path in paths)
+
+
+def _check(event, args):
+    if event in _SHELLS:
+        return "", "shell"
+    if event in _COUNTED:
+        return "", "counted"
+    program_at, argv_at, env_at = _STARTS[event]
+    argv = _arguments(args[argv_at]) if len(args) > argv_at else []
+    program = _program(args[program_at] if len(args) > program_at else None, argv)
+    if not program or _real(program) not in _PYTHONS:
+        return program, "another program"
+    if _skips_hook(argv):
+        return program, "python without site"
+    if not _carries_hook(args[env_at] if len(args) > env_at else None):
+        return program, "environment without the hook"
+    return program, "ok"
+
 
 if _log_path:
     _log = open(_log_path, "a", encoding="utf-8")
 
-    def _write(kind, value):
-        _log.write(kind + "\\t" + value.replace("\\n", " ") + "\\n")
+    def _write(*values):
+        clean = [value.replace("\t", " ").replace("\n", " ") for value in values]
+        _log.write("\t".join(clean) + "\n")
         _log.flush()
 
     def _record(event, args):
@@ -39,14 +141,19 @@ if _log_path:
             path = os.fsdecode(args[0])
             if not path.endswith(_SKIPPED):
                 _write("open", os.path.abspath(path))
-        elif event == "subprocess.Popen" and len(args) > 1:
-            _write("exec", repr(args[1]))
+        elif event in _STARTS or event in _SHELLS or event in _COUNTED:
+            try:
+                program, status = _check(event, args)
+            except Exception:
+                program, status = "", "unchecked"
+            _write("exec", event, program, status)
 
     _write("start", str(os.getpid()))
     sys.addaudithook(_record)
 
-# Let a sitecustomize the user installed run as well.
-sys.modules.pop("sitecustomize", None)
+# Let a sitecustomize the user installed run as well. This module stays registered
+# under its name, as the import that loads it expects.
+_self = sys.modules.pop("sitecustomize", None)
 _path, sys.path[:] = list(sys.path), [entry for entry in sys.path if entry != _folder]
 try:
     import sitecustomize  # noqa: F401
@@ -54,6 +161,7 @@ except ImportError:
     pass
 finally:
     sys.path[:] = _path
+    sys.modules.setdefault("sitecustomize", _self)
 """
 
 
@@ -61,7 +169,8 @@ finally:
 class AccessLog:
     monitored: bool
     opened: tuple[str, ...]
-    executed: tuple[str, ...]
+    # (event, program, status) for every program the run started.
+    executed: tuple[tuple[str, str, str], ...]
 
 
 def install_hook(folder: Path) -> Path:
@@ -75,12 +184,32 @@ def read_log(path: Path) -> AccessLog:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         return AccessLog(monitored=False, opened=(), executed=())
-    entries = [line.split(SEPARATOR, 1) for line in lines if SEPARATOR in line]
-    return AccessLog(
-        monitored=any(kind == STARTED for kind, _ in entries),
-        opened=tuple(dict.fromkeys(value for kind, value in entries if kind == OPENED)),
-        executed=tuple(value for kind, value in entries if kind == EXECUTED),
+    entries = [line.split(SEPARATOR) for line in lines if SEPARATOR in line]
+    starts = sum(1 for entry in entries if entry[0] == STARTED)
+    executed = tuple(
+        (entry[1], _field(entry, 2), _field(entry, 3))
+        for entry in entries
+        if entry[0] == EXECUTED and len(entry) > 1
     )
+    return AccessLog(
+        monitored=starts > 0 and _children_recorded(starts, executed),
+        opened=tuple(dict.fromkeys(entry[1] for entry in entries if entry[0] == OPENED)),
+        executed=executed,
+    )
+
+
+def _field(entry: list[str], index: int) -> str:
+    return entry[index] if len(entry) > index else ""
+
+
+def _children_recorded(starts: int, executed: tuple[tuple[str, str, str], ...]) -> bool:
+    """Every started child was trusted by the hook and wrote its own start line."""
+    if any(status not in TRUSTED for _, _, status in executed):
+        return False
+    popens = sum(1 for event, _, _ in executed if event == POPEN)
+    created = sum(1 for event, _, _ in executed if event == CREATE_PROCESS)
+    others = sum(1 for event, _, _ in executed if event != CREATE_PROCESS)
+    return starts >= 1 + others + max(0, created - popens)
 
 
 def forbidden_access(access: AccessLog | None, forbidden: list[Path]) -> list[str]:

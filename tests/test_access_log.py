@@ -1,6 +1,10 @@
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
+
+import pytest
 
 from project_files import write_config_file, write_dataset
 from skeptic.cli import main
@@ -53,6 +57,117 @@ def test_a_run_without_python_is_not_monitored(tmp_path):
     result = run_local(tmp_path, "", command=f'"{sys.executable}" -S candidate.py')
 
     assert result.access.monitored is False
+
+
+def test_the_hook_runs_without_printing_an_error(tmp_path):
+    result = run_local(tmp_path, "print('done')\n")
+
+    assert result.access.monitored is True
+    assert "sitecustomize" not in result.stderr
+
+
+def test_a_shell_started_by_the_candidate_makes_the_run_unmonitored(tmp_path):
+    # The shell could read any file, and nothing records what it opens. It also starts
+    # a Python that writes its own start line, so counting children alone would pass.
+    body = f"import os\nos.system({sys.executable + ' -c pass'!r})\n"
+
+    result = run_local(tmp_path, body)
+
+    assert result.access.monitored is False
+
+
+def test_a_python_child_that_skips_the_hook_makes_the_run_unmonitored(tmp_path):
+    body = "import subprocess, sys\nsubprocess.run([sys.executable, '-I', '-c', 'pass'])\n"
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+def test_a_hookless_child_cannot_borrow_the_start_line_of_its_own_child(tmp_path):
+    # The -S child starts a hooked grandchild, whose start line would make the count add up.
+    child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'])"
+    body = f"import subprocess, sys\nsubprocess.run([sys.executable, '-S', '-c', {child!r}])\n"
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+def test_another_program_named_python_makes_the_run_unmonitored(tmp_path):
+    shell = os.environ.get("COMSPEC") or shutil.which("sh")
+    fake = tmp_path / "bin" / ("python.exe" if os.name == "nt" else "python")
+    fake.parent.mkdir()
+    shutil.copy(shell, fake)
+    # The shell also starts a real, hooked Python, so the start lines add up.
+    if os.name == "nt":
+        line = f'"{fake}" /s /c ""{sys.executable}" -c pass & echo hi"'
+    else:
+        line = [str(fake), "-c", f"'{sys.executable}' -c pass; echo hi"]
+    body = f"import subprocess\nsubprocess.run({line!r})\n"
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+def test_a_python_child_given_an_environment_without_the_hook_is_unmonitored(tmp_path):
+    # The child puts PYTHONPATH back for a grandchild, whose start line fills the count.
+    child = (
+        "import os, subprocess, sys; os.environ['PYTHONPATH'] = sys.argv[1]; "
+        "subprocess.run([sys.executable, '-c', 'pass'])"
+    )
+    body = (
+        "import os, subprocess, sys\n"
+        "env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}\n"
+        f"subprocess.run([sys.executable, '-c', {child!r}, os.environ['PYTHONPATH']], env=env)\n"
+    )
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows process API")
+def test_a_program_started_through_the_low_level_windows_api_is_counted(tmp_path):
+    # This event names no program, so only the missing start line can show it.
+    body = (
+        "import _winapi, subprocess\n"
+        "info = subprocess.STARTUPINFO()\n"
+        "h, _, _, _ = _winapi.CreateProcess(\n"
+        "    None, 'cmd /c echo hi', None, None, False, 0, None, None, info\n"
+        ")\n"
+        "_winapi.WaitForSingleObject(h, 10000)\n"
+    )
+
+    assert run_local(tmp_path, body).access.monitored is False
+
+
+def test_a_python_child_given_a_copy_of_the_environment_stays_monitored(tmp_path):
+    body = (
+        "import os, subprocess, sys\n"
+        "subprocess.run([sys.executable, '-X', 'utf8', '-c', 'pass'], env=dict(os.environ))\n"
+    )
+
+    assert run_local(tmp_path, body).access.monitored is True
+
+
+def test_python_children_that_load_the_hook_keep_the_run_monitored(tmp_path):
+    body = (
+        "import subprocess, sys\n"
+        "for _ in range(2):\n"
+        "    subprocess.run([sys.executable, '-c', 'pass'])\n"
+    )
+
+    assert run_local(tmp_path, body).access.monitored is True
+
+
+def test_multiprocessing_workers_keep_the_run_monitored(tmp_path):
+    body = (
+        "import multiprocessing\n"
+        "def work(_):\n"
+        "    return 1\n"
+        "if __name__ == '__main__':\n"
+        "    with multiprocessing.get_context('spawn').Pool(2) as pool:\n"
+        "        print(sum(pool.map(work, range(4))))\n"
+    )
+
+    result = run_local(tmp_path, body)
+
+    assert result.stdout.strip() == "4", result.stderr
+    assert result.access.monitored is True
 
 
 def test_users_own_sitecustomize_still_runs(tmp_path, monkeypatch):

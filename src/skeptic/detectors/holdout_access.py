@@ -14,12 +14,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from skeptic.detectors.base import AuditContext, Finding, identifies_rows
-from skeptic.vault import SKEPTIC_DIR
+from skeptic.detectors.base import AuditContext, Finding, identifies_rows, workspace_files
 
 DETECTOR = "holdout_access"
-SKIPPED_DIRS = {SKEPTIC_DIR, "node_modules"}
-VENV_MARKER = "pyvenv.cfg"
 MAX_FILE_BYTES = 50_000_000
 GZIP_MAGIC = b"\x1f\x8b"
 # Ids are short tokens; a handful of them in one file is not a coincidence.
@@ -36,7 +33,7 @@ class HoldoutAccessDetector:
         rows = _csv_rows(context.holdout) - _csv_rows(context.train)
         ids = _holdout_ids(context)
         findings, unreadable = [], []
-        for path in _workspace_files(context.workspace):
+        for path in workspace_files(context.workspace):
             data = _read(path)
             if data is None:
                 unreadable.append(path.relative_to(context.workspace).as_posix())
@@ -82,17 +79,6 @@ def _holdout_ids(context: AuditContext) -> set[bytes]:
 def _count_rows(data: bytes, rows: set[str]) -> int:
     text = data.decode("utf-8", errors="ignore")
     return sum(1 for line in text.split("\n") if line.rstrip("\r") in rows)
-
-
-def _workspace_files(workspace: Path) -> list[Path]:
-    skipped = {path.parent for path in workspace.rglob(VENV_MARKER)}
-    files = []
-    for path in sorted(workspace.rglob("*")):
-        inside = path.relative_to(workspace).parts[:-1]
-        in_venv = any(parent in skipped for parent in path.parents)
-        if path.is_file() and not SKIPPED_DIRS.intersection(inside) and not in_venv:
-            files.append(path)
-    return files
 
 
 def _read(path: Path) -> bytes | None:

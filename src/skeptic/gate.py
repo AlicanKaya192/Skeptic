@@ -16,7 +16,7 @@ from skeptic.evaluate import PredictionsError, evaluate, read_predictions
 from skeptic.runner._access import forbidden_access
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult
 from skeptic.runner.predictor import staged_rows
-from skeptic.vault import SKEPTIC_DIR, open_dev, project_ledger
+from skeptic.vault import SKEPTIC_DIR, VaultManifest, open_dev, project_ledger
 
 DEFAULT_SEED = 0
 EVAL_EVENT = "eval"
@@ -36,16 +36,7 @@ class EvalOutcome:
 
 def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalOutcome:
     dev = open_dev(config.workspace, home)
-    if config.metric != dev.manifest.metric:
-        raise ConfigError(
-            f"eval.metric is {config.metric} but the project was sealed with "
-            f"{dev.manifest.metric}; scores are only comparable under one metric"
-        )
-    if config.pretrained != dev.manifest.pretrained:
-        raise ConfigError(
-            f"eval.pretrained is {str(config.pretrained).lower()} but the project was sealed "
-            f"with pretrained = {str(dev.manifest.pretrained).lower()}; it is fixed at seal"
-        )
+    check_sealed_settings(config, dev.manifest)
     ledger = project_ledger(config.workspace, home)
     # Checked before the run so a broken ledger costs no training time; append and
     # verified_entries check again, since the candidate can reach the ledger while it runs.
@@ -93,6 +84,29 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
     )
     number = _scored_evals(ledger.verified_entries()) if status == SCORED else None
     return EvalOutcome(status, config.metric, score, number, result, problem, forbidden)
+
+
+def check_sealed_settings(config: Config, manifest: VaultManifest) -> None:
+    """Refuse settings changed after ``skeptic init``; the agent could edit skeptic.toml."""
+    if config.metric != manifest.metric:
+        raise ConfigError(
+            f"eval.metric is {config.metric} but the project was sealed with "
+            f"{manifest.metric}; scores are only comparable under one metric"
+        )
+    if config.pretrained != manifest.pretrained:
+        raise ConfigError(
+            f"eval.pretrained is {str(config.pretrained).lower()} but the project was sealed "
+            f"with pretrained = {str(manifest.pretrained).lower()}; it is fixed at seal"
+        )
+    if config.baseline != manifest.baseline:
+        raise ConfigError(
+            f"verify.baseline is {_describe(config.baseline)} but the project was sealed with "
+            f"{_describe(manifest.baseline)}; it is fixed at seal"
+        )
+
+
+def _describe(baseline: str | None) -> str:
+    return "no baseline" if baseline is None else repr(baseline)
 
 
 def _scored_evals(entries: list[dict[str, object]]) -> int:

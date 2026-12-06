@@ -9,14 +9,21 @@ from skeptic import __version__
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
+from skeptic.report import render
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, seal
+from skeptic.verdict import VERIFIED, Verdict
+from skeptic.verify import verify
 
 RUNNERS = ("local", "docker")
 SUCCESS_EXIT_CODE = 0
 USER_ERROR_EXIT_CODE = 1
+# The check ran, but the claim could not be verified; scripts and CI can tell it apart.
+NOT_VERIFIED_EXIT_CODE = 2
+REPORT_FILE = "skeptic-report.md"
+LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
 
 
@@ -47,14 +54,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_SEED,
         help=f"seed passed to the command as {{seed}} (default: {DEFAULT_SEED})",
     )
-    evaluate.add_argument(
-        "--runner",
-        choices=RUNNERS,
-        default=RUNNERS[0],
-        help="local: a child process on this machine; docker: a container with no network "
-        "(default: local)",
-    )
+    _add_runner_option(evaluate)
     evaluate.set_defaults(handler=_eval)
+
+    check = commands.add_parser(
+        "verify", help="open the holdout once and say whether the claimed gain holds"
+    )
+    _add_config_option(check)
+    _add_runner_option(check)
+    check.set_defaults(handler=_verify)
     return parser
 
 
@@ -64,6 +72,16 @@ def _add_config_option(parser: argparse.ArgumentParser) -> None:
         type=Path,
         default=Path(CONFIG_FILENAME),
         help=f"path to the project config (default: ./{CONFIG_FILENAME})",
+    )
+
+
+def _add_runner_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--runner",
+        choices=RUNNERS,
+        default=RUNNERS[0],
+        help="local: a child process on this machine; docker: a container with no network "
+        "(default: local)",
     )
 
 
@@ -111,6 +129,28 @@ def _eval(args: argparse.Namespace) -> int:
     print(f"skeptic: error: {_failure_reason(outcome, config.run.timeout_s)}", file=sys.stderr)
     _print_candidate_output(outcome)
     return USER_ERROR_EXIT_CODE
+
+
+def _verify(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    verdict = verify(config, skeptic_home(), _make_runner(args.runner, config))
+    report = config.workspace / REPORT_FILE
+    report.write_text(render(verdict), encoding="utf-8", newline=LINE_END)
+    print(f"{verdict.label}: {verdict.reason}")
+    print(_gain_line(verdict))
+    print(f"report: {report}")
+    return SUCCESS_EXIT_CODE if verdict.status == VERIFIED else NOT_VERIFIED_EXIT_CODE
+
+
+def _gain_line(verdict: Verdict) -> str:
+    claimed = f"claimed {verdict.claimed_gain:+.4f} (best of {verdict.dev_evals} dev evals)"
+    interval = verdict.interval
+    if interval is None:
+        return f"{claimed}; holdout not opened"
+    return (
+        f"{claimed}, verified {interval.gain:+.4f} "
+        f"({interval.level:.0%} interval {interval.low:+.4f} to {interval.high:+.4f})"
+    )
 
 
 def _make_runner(name: str, config: Config) -> Runner:

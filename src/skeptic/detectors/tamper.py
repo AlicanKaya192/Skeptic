@@ -52,6 +52,16 @@ def _recorded_access(context: AuditContext) -> list[Finding]:
     ]
     opened = sorted({path for data in scored for path in data.get("forbidden_access", [])})
     unmonitored = sum(1 for data in scored if data.get("access_monitored") is False)
+    return access_findings(opened, unmonitored, "scored dev evals")
+
+
+def access_findings(
+    opened: list[str], unmonitored: int, runs: str, unmonitored_blocks: bool = False
+) -> list[Finding]:
+    """Findings from the access record of some runs, named by ``runs`` in the evidence.
+
+    Unmonitored runs block where the verdict rests on the record alone (a local verify).
+    """
     findings = []
     if opened:
         findings.append(
@@ -60,21 +70,24 @@ def _recorded_access(context: AuditContext) -> list[Finding]:
                 detector=DETECTOR,
                 severity="blocking",
                 evidence=(
-                    f"scored dev evals opened {len(opened)} files outside what the run is "
+                    f"{runs} opened {len(opened)} files outside what the run is "
                     f"given (raw data, Skeptic's folders): {', '.join(opened[:3])}"
                 ),
             )
         )
     if unmonitored:
+        evidence = (
+            f"{unmonitored} {runs} ran without a full access record (a shell or another "
+            "program was started, or Python without site); their file access is unknown"
+        )
+        if unmonitored_blocks:
+            evidence += "; verify with --runner docker, where the data is not reachable"
         findings.append(
             Finding(
                 code="tamper.unmonitored_runs",
                 detector=DETECTOR,
-                severity="warning",
-                evidence=(
-                    f"{unmonitored} scored dev evals ran without the access record (not Python, "
-                    "or Python started without site); their file access is unknown"
-                ),
+                severity="blocking" if unmonitored_blocks else "warning",
+                evidence=evidence,
             )
         )
     return findings

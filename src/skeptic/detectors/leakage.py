@@ -150,16 +150,24 @@ def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
     return probe
 
 
-def _duplicate_rows(context: AuditContext) -> list[Finding]:
+def holdout_duplicate_rows(context: AuditContext) -> list[Finding]:
+    """The holdout half of the duplicate check, for once the holdout has been opened."""
+    return _duplicate_rows(context, parts=("holdout",))
+
+
+def _duplicate_rows(
+    context: AuditContext, parts: tuple[str, ...] = ("dev", "holdout")
+) -> list[Finding]:
     columns = [
         name for name in context.dev_features.columns if not identifies_rows(context.train[name])
     ]
     if not columns:
         return []
     seen = set(pd.util.hash_pandas_object(context.train[columns], index=False))
-    parts = {"dev": context.dev_features, "holdout": context.holdout}
+    frames = {"dev": context.dev_features, "holdout": context.holdout}
     findings = []
-    for part, frame in parts.items():
+    for part in parts:
+        frame = frames[part]
         if frame is None:
             continue
         shared = int(pd.util.hash_pandas_object(frame[columns], index=False).isin(seen).sum())
