@@ -7,6 +7,7 @@ and dev or holdout, and a column that alone gives away the target, come from the
 data rather than from the agent, so they are warnings (plan §16.5).
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,7 @@ SAME_PREDICTION_SHARE = 0.99
 PROXY_LIMIT = 0.99
 PROBE_SCALE = 1000.0
 PROBE_SHIFT = 100.0
+TIME_PARSE_SHARE = 0.9
 
 
 class LeakageDetector:
@@ -41,6 +43,7 @@ class LeakageDetector:
             *_uses_eval_rows(context),
             *_duplicate_rows(context),
             *_target_proxies(context),
+            *_split_columns_not_used(context),
         ]
 
 
@@ -207,3 +210,56 @@ def _strength(values: np.ndarray, labels: np.ndarray) -> float | None:
     if pd.api.types.is_numeric_dtype(labels) and np.std(labels) > 0:
         return float(abs(np.corrcoef(values, labels.astype(float))[0, 1]))
     return None
+
+
+def _split_columns_not_used(context: AuditContext) -> list[Finding]:
+    """A date or a repeating id the random split ignored: the future or a group can leak."""
+    sealed = next((e["data"] for e in context.ledger if e.get("event") == "vault_sealed"), {})
+    if sealed.get("time_column") or sealed.get("group_column"):
+        return []
+    findings = []
+    for name in context.dev_features.columns:
+        column = context.train[name]
+        if _looks_like_time(column):
+            code, setting, risk = (
+                "time_column_not_used",
+                "time_column",
+                "later rows teach earlier ones",
+            )
+        elif _looks_like_group(name, column):
+            code, setting, risk = (
+                "group_column_not_used",
+                "group_column",
+                "one group sits in two parts",
+            )
+        else:
+            continue
+        findings.append(
+            Finding(
+                code=f"leakage.{code}",
+                detector=DETECTOR,
+                severity="warning",
+                evidence=(
+                    f"column '{name}' was split at random, so {risk}; seal a new project with "
+                    f'split.{setting} = "{name}" to keep the parts apart'
+                ),
+            )
+        )
+    return findings
+
+
+def _looks_like_time(column: pd.Series) -> bool:
+    if pd.api.types.is_datetime64_any_dtype(column):
+        return True
+    textual = pd.api.types.is_object_dtype(column) or pd.api.types.is_string_dtype(column)
+    if not textual or column.nunique() < 2:
+        return False
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        parsed = pd.to_datetime(column, errors="coerce", format="mixed")
+    return bool(parsed.notna().mean() >= TIME_PARSE_SHARE)
+
+
+def _looks_like_group(name: str, column: pd.Series) -> bool:
+    repeats = 1 < column.nunique() < len(column)
+    return name.lower().endswith("id") and repeats and not identifies_rows(column)

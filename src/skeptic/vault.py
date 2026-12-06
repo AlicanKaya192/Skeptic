@@ -176,7 +176,14 @@ def _write_vault(
     _set_aside_unsealed_ledger(ledger.path)
     ledger.append(
         "vault_sealed",
-        {"project_id": project_id, "seed": seed, "rows": manifest.rows, "sha256": digests},
+        {
+            "project_id": project_id,
+            "seed": seed,
+            "rows": manifest.rows,
+            "sha256": digests,
+            "time_column": config.split.time_column,
+            "group_column": config.split.group_column,
+        },
     )
     # Written last: a workspace manifest means the seal finished.
     atomic_write_bytes(_manifest_path(config.workspace), manifest_text)
@@ -354,13 +361,51 @@ def _split(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> _Split:
         raise DatasetError(
             f"dataset has {total} rows, too few to give train, dev and holdout at least one each"
         )
-    order = np.random.default_rng(seed).permutation(total)
-    dev_end = holdout_rows + dev_rows
+    order, cuts = _row_order(frame, spec, seed)
+    holdout_end = _first_cut_at_or_after(cuts, holdout_rows)
+    dev_end = _first_cut_at_or_after(cuts, holdout_rows + dev_rows)
+    if not 0 < holdout_end < dev_end < total:
+        raise DatasetError(
+            f"groups in '{spec.group_column}' are too large to give train, dev and holdout "
+            "whole groups each; use smaller fractions or more groups"
+        )
     return _Split(
         train=frame.iloc[order[dev_end:]],
-        dev=frame.iloc[order[holdout_rows:dev_end]],
-        holdout=frame.iloc[order[:holdout_rows]],
+        dev=frame.iloc[order[holdout_end:dev_end]],
+        holdout=frame.iloc[order[:holdout_end]],
     )
+
+
+def _row_order(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Row positions, holdout first, then dev, then train; and where parts may be cut."""
+    rng = np.random.default_rng(seed)
+    every_row = np.arange(len(frame) + 1)
+    if spec.time_column:
+        times = pd.to_datetime(_column(frame, spec.time_column), errors="raise")
+        # Newest rows first: the holdout is the future, train the past.
+        return np.argsort(-times.to_numpy().astype("int64"), kind="stable"), every_row
+    if spec.group_column:
+        return _group_order(_column(frame, spec.group_column), rng)
+    return rng.permutation(len(frame)), every_row
+
+
+def _column(frame: pd.DataFrame, name: str) -> pd.Series:
+    if name not in frame.columns:
+        raise DatasetError(f"split column '{name}' not found in the dataset")
+    return frame[name]
+
+
+def _group_order(groups: pd.Series, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Whole groups in random order; parts may only be cut between groups."""
+    members = [
+        np.flatnonzero((groups == name).to_numpy()) for name in rng.permutation(groups.unique())
+    ]
+    cuts = np.concatenate([[0], np.cumsum([len(rows) for rows in members])])
+    return np.concatenate(members), cuts
+
+
+def _first_cut_at_or_after(cuts: np.ndarray, wanted: int) -> int:
+    return int(cuts[np.searchsorted(cuts, wanted)])
 
 
 def _csv(frame: pd.DataFrame) -> bytes:

@@ -20,7 +20,7 @@ DEFAULT_TIMEOUT_S = 3600.0
 
 _ALLOWED_KEYS = {
     "data": {"path", "target"},
-    "split": {"dev", "holdout", "seed"},
+    "split": {"dev", "holdout", "seed", "time_column", "group_column"},
     "run": {"command", "predictions", "timeout", "image", "requirements"},
     "eval": {"metric"},
 }
@@ -36,6 +36,9 @@ class SplitSpec:
     dev_fraction: float = DEFAULT_DEV_FRACTION
     holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION
     seed: int | None = None
+    # At most one: oldest rows train and newest holdout, or whole groups per part.
+    time_column: str | None = None
+    group_column: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,8 @@ def load_config(path: Path) -> Config:
         dev_fraction=reader.get("split", "dev", float, DEFAULT_DEV_FRACTION),
         holdout_fraction=reader.get("split", "holdout", float, DEFAULT_HOLDOUT_FRACTION),
         seed=reader.get("split", "seed", int, None),
+        time_column=reader.get("split", "time_column", str, None),
+        group_column=reader.get("split", "group_column", str, None),
     )
     _validate_split(path, split)
     timeout_s = reader.get("run", "timeout", float, DEFAULT_TIMEOUT_S)
@@ -122,6 +127,8 @@ def _read_toml(path: Path) -> dict[str, object]:
 
 
 def _validate_split(path: Path, split: SplitSpec) -> None:
+    if split.time_column and split.group_column:
+        raise ConfigError(f"{path}: set split.time_column or group_column, not both")
     if split.seed is not None and split.seed < 0:
         raise ConfigError(f"{path}: split.seed must be 0 or greater (got {split.seed})")
     dev, holdout = split.dev_fraction, split.holdout_fraction
