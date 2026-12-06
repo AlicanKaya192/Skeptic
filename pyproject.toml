@@ -17,7 +17,11 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-dependencies = []
+dependencies = [
+    "cryptography>=42",
+    "numpy>=1.26",
+    "pandas>=2.2",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=9", "ruff>=0.17"]
@@ -35,6 +39,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+# Turkish dotless i appears on purpose in path tests.
+allowed-confusables = ["ı"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

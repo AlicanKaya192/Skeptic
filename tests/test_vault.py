@@ -1,0 +1,256 @@
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from skeptic.config import load_config
+from skeptic.vault import (
+    AlreadySealedError,
+    DatasetError,
+    HoldoutAlreadyOpened,
+    NotSealedError,
+    UnsafeLocationError,
+    VaultIntegrityError,
+    open_once,
+    project_ledger,
+    read_manifest,
+    seal,
+)
+
+ROWS = 100
+TARGET = "churned"
+
+
+def write_dataset(path: Path, rows: int = ROWS) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame = pd.DataFrame(
+        {
+            "id": [f"row-{index:04d}" for index in range(rows)],
+            "x1": [index * 0.5 for index in range(rows)],
+            TARGET: [index % 2 for index in range(rows)],
+        }
+    )
+    frame.to_csv(path, index=False)
+    return path
+
+
+def write_config(workspace: Path, dataset: Path, seed: int | None = 7):
+    workspace.mkdir(parents=True, exist_ok=True)
+    seed_line = f"seed = {seed}\n" if seed is not None else ""
+    text = (
+        f'[data]\npath = "{dataset.as_posix()}"\ntarget = "{TARGET}"\n'
+        f"[split]\ndev = 0.2\nholdout = 0.2\n{seed_line}"
+        '[run]\ncommand = "python train.py"\npredictions = "predictions.csv"\n'
+    )
+    path = workspace / "skeptic.toml"
+    path.write_text(text, encoding="utf-8")
+    return load_config(path)
+
+
+@pytest.fixture
+def home(tmp_path):
+    return tmp_path / "home"
+
+
+@pytest.fixture
+def config(tmp_path):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    return write_config(tmp_path / "project", dataset)
+
+
+def workspace_csv(config, name):
+    return pd.read_csv(config.workspace / ".skeptic" / "data" / name)
+
+
+def holdout_encrypted_file(home):
+    return next(home.rglob("holdout.enc"))
+
+
+def test_seal_gives_the_agent_train_rows_and_unlabelled_dev_rows(config, home):
+    manifest = seal(config, home)
+
+    train = workspace_csv(config, "train.csv")
+    dev = workspace_csv(config, "dev_features.csv")
+    assert TARGET in train.columns
+    assert TARGET not in dev.columns
+    assert manifest.rows == {"train": 60, "dev": 20, "holdout": 20}
+    assert (len(train), len(dev)) == (60, 20)
+
+
+def test_splits_are_disjoint_and_cover_the_dataset(config, home):
+    seal(config, home)
+
+    train_ids = set(workspace_csv(config, "train.csv")["id"])
+    dev_ids = set(workspace_csv(config, "dev_features.csv")["id"])
+    holdout_ids = set(open_once(config.workspace, home, "c1").frame["id"])
+
+    assert train_ids.isdisjoint(dev_ids)
+    assert train_ids.isdisjoint(holdout_ids)
+    assert dev_ids.isdisjoint(holdout_ids)
+    assert len(train_ids | dev_ids | holdout_ids) == ROWS
+
+
+def test_holdout_opens_only_once_and_ledger_records_one_opening(config, home):
+    seal(config, home)
+    open_once(config.workspace, home, "c1")
+
+    with pytest.raises(HoldoutAlreadyOpened):
+        open_once(config.workspace, home, "c2")
+
+    ledger = project_ledger(config.workspace, home)
+    events = [
+        json.loads(line)["event"] for line in ledger.path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert events.count("holdout_opened") == 1
+    assert ledger.verify_chain() is True
+
+
+def test_opened_holdout_contains_features_and_target(config, home):
+    seal(config, home)
+
+    holdout = open_once(config.workspace, home, "c1")
+
+    assert holdout.target == TARGET
+    assert list(holdout.frame.columns) == ["id", "x1", TARGET]
+    assert len(holdout.frame) == 20
+
+
+def test_workspace_holds_no_holdout_rows_and_no_keys(config, home):
+    seal(config, home)
+    holdout_ids = list(open_once(config.workspace, home, "c1").frame["id"])
+    keys = json.loads(next(home.rglob("keys.json")).read_text(encoding="utf-8"))
+
+    secrets = [row_id.encode() for row_id in holdout_ids]
+    for hex_key in keys.values():
+        secrets += [hex_key.encode(), bytes.fromhex(hex_key)]
+    workspace_files = [path for path in config.workspace.rglob("*") if path.is_file()]
+
+    assert workspace_files
+    for path in workspace_files:
+        content = path.read_bytes()
+        leaked = [secret for secret in secrets if secret in content]
+        assert not leaked, f"{path} contains holdout rows or key material"
+
+
+def test_seal_records_an_intact_ledger_entry(config, home):
+    manifest = seal(config, home)
+
+    ledger = project_ledger(config.workspace, home)
+    entry = json.loads(ledger.path.read_text(encoding="utf-8").splitlines()[0])
+    assert entry["event"] == "vault_sealed"
+    assert entry["data"]["project_id"] == manifest.project_id
+    assert ledger.verify_chain() is True
+
+
+def test_manifest_is_saved_in_the_workspace(config, home):
+    manifest = seal(config, home)
+
+    assert read_manifest(config.workspace) == manifest
+
+
+def test_dataset_inside_the_workspace_is_rejected_without_writing(tmp_path, home):
+    workspace = tmp_path / "project"
+    dataset = write_dataset(workspace / "data" / "data.csv")
+    config = write_config(workspace, dataset)
+
+    with pytest.raises(UnsafeLocationError, match="outside"):
+        seal(config, home)
+
+    assert not (workspace / ".skeptic").exists()
+    assert not home.exists()
+
+
+def test_home_inside_the_workspace_is_rejected(config):
+    with pytest.raises(UnsafeLocationError):
+        seal(config, config.workspace / "secrets")
+
+
+def test_manifest_project_id_cannot_point_outside_the_home(config, home):
+    seal(config, home)
+    manifest_path = config.workspace / ".skeptic" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["project_id"] = "../../elsewhere"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(VaultIntegrityError, match="project id"):
+        open_once(config.workspace, home, "c1")
+
+
+def test_second_seal_is_rejected(config, home):
+    seal(config, home)
+
+    with pytest.raises(AlreadySealedError):
+        seal(config, home)
+
+
+def test_tampered_holdout_raises_and_does_not_count_as_opened(config, home):
+    seal(config, home)
+    encrypted = holdout_encrypted_file(home)
+    original = encrypted.read_bytes()
+    encrypted.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+
+    with pytest.raises(VaultIntegrityError):
+        open_once(config.workspace, home, "c1")
+
+    encrypted.write_bytes(original)
+    assert len(open_once(config.workspace, home, "c1").frame) == 20
+
+
+def test_same_seed_gives_the_same_split(tmp_path):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    first = write_config(tmp_path / "first", dataset, seed=3)
+    second = write_config(tmp_path / "second", dataset, seed=3)
+
+    seal(first, tmp_path / "home")
+    seal(second, tmp_path / "home")
+
+    assert workspace_csv(first, "train.csv").equals(workspace_csv(second, "train.csv"))
+
+
+def test_unset_seed_is_drawn_and_recorded(tmp_path, home):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    config = write_config(tmp_path / "project", dataset, seed=None)
+
+    manifest = seal(config, home)
+
+    assert isinstance(manifest.seed, int)
+
+
+def test_missing_target_column_is_rejected(tmp_path, home):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    pd.read_csv(dataset).drop(columns=[TARGET]).to_csv(dataset, index=False)
+    config = write_config(tmp_path / "project", dataset)
+
+    with pytest.raises(DatasetError, match=TARGET):
+        seal(config, home)
+
+
+def test_dataset_too_small_for_three_parts_is_rejected(tmp_path, home):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv", rows=2)
+    config = write_config(tmp_path / "project", dataset)
+
+    with pytest.raises(DatasetError, match="rows"):
+        seal(config, home)
+
+
+def test_missing_dataset_file_is_rejected(tmp_path, home):
+    config = write_config(tmp_path / "project", tmp_path / "raw" / "absent.csv")
+
+    with pytest.raises(DatasetError, match="not found"):
+        seal(config, home)
+
+
+def test_open_before_seal_is_rejected(tmp_path, home):
+    with pytest.raises(NotSealedError):
+        open_once(tmp_path, home, "c1")
+
+
+def test_turkish_and_space_paths_seal_and_open(tmp_path):
+    dataset = write_dataset(tmp_path / "veri ğüş" / "müşteri.csv")
+    config = write_config(tmp_path / "Masaüstü" / "çalışma alanı", dataset)
+    home = tmp_path / "ev dizini ı"
+
+    seal(config, home)
+
+    assert len(open_once(config.workspace, home, "c1").frame) == 20

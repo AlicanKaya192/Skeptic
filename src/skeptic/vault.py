@@ -1,0 +1,331 @@
+"""Splitting a dataset and keeping its dev labels and holdout away from the agent.
+
+The workspace (readable by the agent) gets ``.skeptic/data/train.csv`` and the dev rows
+without their target, plus ``manifest.json`` and the ledger. Dev labels, the holdout,
+the keys and the "holdout opened" marker live in the Skeptic home, outside the
+workspace. Dev labels and holdout are encrypted with AES-GCM, which also detects any
+change to the stored files.
+"""
+
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from skeptic import __version__
+from skeptic._files import atomic_write_bytes
+from skeptic.config import Config, SplitSpec
+from skeptic.errors import SkepticError
+from skeptic.ledger import Ledger
+
+SKEPTIC_DIR = ".skeptic"
+DATA_DIR = "data"
+TRAIN_FILE = "train.csv"
+DEV_FEATURES_FILE = "dev_features.csv"
+MANIFEST_FILE = "manifest.json"
+LEDGER_FILE = "ledger.jsonl"
+
+PROJECTS_DIR = "projects"
+KEYS_FILE = "keys.json"
+DEV_LABELS_FILE = "dev_labels.enc"
+HOLDOUT_FILE = "holdout.enc"
+OPENED_MARKER = "holdout.opened"
+LEDGER_HEAD_FILE = "ledger_head.json"
+
+KEY_BITS = 256
+LEDGER_KEY_BYTES = 32
+NONCE_BYTES = 12
+SEED_LIMIT = 2**32
+PRIVATE_DIR_MODE = 0o700
+PRIVATE_FILE_MODE = 0o600
+PROJECT_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+
+
+class VaultError(SkepticError):
+    pass
+
+
+class DatasetError(VaultError):
+    pass
+
+
+class UnsafeLocationError(VaultError):
+    pass
+
+
+class AlreadySealedError(VaultError):
+    pass
+
+
+class NotSealedError(VaultError):
+    pass
+
+
+class VaultIntegrityError(VaultError):
+    pass
+
+
+class HoldoutAlreadyOpened(VaultError):
+    pass
+
+
+@dataclass(frozen=True)
+class VaultManifest:
+    project_id: str
+    skeptic_version: str
+    created_at: str
+    target: str
+    seed: int
+    rows: dict[str, int]
+    sha256: dict[str, str]
+
+
+@dataclass(frozen=True)
+class HoldoutData:
+    frame: pd.DataFrame
+    target: str
+
+
+@dataclass(frozen=True)
+class _Keys:
+    vault: bytes
+    ledger: bytes
+
+
+@dataclass(frozen=True)
+class _Split:
+    train: pd.DataFrame
+    dev: pd.DataFrame
+    holdout: pd.DataFrame
+
+
+def seal(config: Config, home: Path) -> VaultManifest:
+    """Split the dataset once and lock dev labels and holdout outside the workspace."""
+    _check_locations(config, home)
+    frame = _read_dataset(config.dataset, config.target)
+    seed = config.split.seed if config.split.seed is not None else secrets.randbelow(SEED_LIMIT)
+    split = _split(frame, config.split, seed)
+
+    project_id = uuid.uuid4().hex
+    secret_dir = _create_secret_dir(home, project_id)
+    keys = _create_keys(secret_dir)
+    data_dir = config.workspace / SKEPTIC_DIR / DATA_DIR
+    dev_labels = _encrypt(keys.vault, project_id, DEV_LABELS_FILE, _csv(split.dev[[config.target]]))
+    holdout = _encrypt(keys.vault, project_id, HOLDOUT_FILE, _csv(split.holdout))
+    digests = {
+        TRAIN_FILE: _write_and_hash(data_dir / TRAIN_FILE, _csv(split.train)),
+        DEV_FEATURES_FILE: _write_and_hash(
+            data_dir / DEV_FEATURES_FILE, _csv(split.dev.drop(columns=[config.target]))
+        ),
+        DEV_LABELS_FILE: _write_and_hash(secret_dir / DEV_LABELS_FILE, dev_labels),
+        HOLDOUT_FILE: _write_and_hash(secret_dir / HOLDOUT_FILE, holdout),
+    }
+
+    manifest = VaultManifest(
+        project_id=project_id,
+        skeptic_version=__version__,
+        created_at=datetime.now(UTC).isoformat(),
+        target=config.target,
+        seed=seed,
+        rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
+        sha256=digests,
+    )
+    manifest_text = json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n"
+    atomic_write_bytes(_manifest_path(config.workspace), manifest_text.encode("utf-8"))
+    _ledger(config.workspace, secret_dir, keys).append(
+        "vault_sealed",
+        {"project_id": project_id, "seed": seed, "rows": manifest.rows, "sha256": digests},
+    )
+    return manifest
+
+
+def open_once(workspace: Path, home: Path, candidate_id: str) -> HoldoutData:
+    """Decrypt the holdout for ``candidate_id``; every later call raises HoldoutAlreadyOpened."""
+    manifest = read_manifest(workspace)
+    secret_dir = _secret_dir(home, manifest.project_id)
+    keys = _load_keys(secret_dir)
+    marker = secret_dir / OPENED_MARKER
+    if marker.exists():
+        raise HoldoutAlreadyOpened(_already_opened_message(manifest.project_id))
+
+    plaintext = _decrypt(keys.vault, manifest.project_id, secret_dir / HOLDOUT_FILE)
+    _mark_opened(marker, manifest.project_id, candidate_id)
+    _ledger(workspace, secret_dir, keys).append("holdout_opened", {"candidate_id": candidate_id})
+    return HoldoutData(frame=pd.read_csv(io.BytesIO(plaintext)), target=manifest.target)
+
+
+def read_manifest(workspace: Path) -> VaultManifest:
+    path = _manifest_path(workspace)
+    if not path.exists():
+        raise NotSealedError(f"{workspace} is not sealed yet; run: skeptic init")
+    try:
+        manifest = VaultManifest(**json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, TypeError) as error:
+        raise VaultIntegrityError(f"{path} is damaged: {error}") from None
+    return manifest
+
+
+def project_ledger(workspace: Path, home: Path) -> Ledger:
+    manifest = read_manifest(workspace)
+    secret_dir = _secret_dir(home, manifest.project_id)
+    return _ledger(workspace, secret_dir, _load_keys(secret_dir))
+
+
+def _check_locations(config: Config, home: Path) -> None:
+    workspace = config.workspace.resolve()
+    if _manifest_path(workspace).exists():
+        raise AlreadySealedError(
+            f"{workspace} is already sealed; a new split would let anyone pick a friendlier one"
+        )
+    if _is_inside(config.dataset, workspace):
+        raise UnsafeLocationError(
+            f"dataset {config.dataset} is inside the workspace {workspace}; move it outside "
+            "so the agent cannot read the holdout rows, then update data.path"
+        )
+    if _is_inside(home, workspace):
+        raise UnsafeLocationError(
+            f"Skeptic home {home} is inside the workspace {workspace}; "
+            "set SKEPTIC_HOME to a folder outside it"
+        )
+
+
+def _is_inside(path: Path, folder: Path) -> bool:
+    return path.resolve().is_relative_to(folder.resolve())
+
+
+def _read_dataset(path: Path, target: str) -> pd.DataFrame:
+    if not path.is_file():
+        raise DatasetError(f"dataset {path} not found")
+    try:
+        frame = pd.read_csv(path)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
+        raise DatasetError(f"cannot read dataset {path}: {error}") from None
+    if target not in frame.columns:
+        raise DatasetError(f"target column '{target}' not found in {path}")
+    return frame
+
+
+def _split(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> _Split:
+    total = len(frame)
+    dev_rows = round(total * spec.dev_fraction)
+    holdout_rows = round(total * spec.holdout_fraction)
+    if min(dev_rows, holdout_rows, total - dev_rows - holdout_rows) < 1:
+        raise DatasetError(
+            f"dataset has {total} rows, too few to give train, dev and holdout at least one each"
+        )
+    order = np.random.default_rng(seed).permutation(total)
+    dev_end = holdout_rows + dev_rows
+    return _Split(
+        train=frame.iloc[order[dev_end:]],
+        dev=frame.iloc[order[holdout_rows:dev_end]],
+        holdout=frame.iloc[order[:holdout_rows]],
+    )
+
+
+def _csv(frame: pd.DataFrame) -> bytes:
+    return frame.to_csv(index=False, lineterminator="\n").encode("utf-8")
+
+
+def _write_and_hash(path: Path, data: bytes) -> str:
+    atomic_write_bytes(path, data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _manifest_path(workspace: Path) -> Path:
+    return workspace / SKEPTIC_DIR / MANIFEST_FILE
+
+
+def _secret_dir(home: Path, project_id: str) -> Path:
+    # The id comes from the workspace manifest, which the agent can edit.
+    if not PROJECT_ID_PATTERN.fullmatch(project_id):
+        raise VaultIntegrityError(f"project id {project_id!r} in the manifest is not valid")
+    return home / PROJECTS_DIR / project_id
+
+
+def _create_secret_dir(home: Path, project_id: str) -> Path:
+    secret_dir = _secret_dir(home, project_id)
+    secret_dir.mkdir(parents=True)
+    _restrict(secret_dir, PRIVATE_DIR_MODE)
+    return secret_dir
+
+
+def _restrict(path: Path, mode: int) -> None:
+    # Windows keeps per-user ACLs on the profile folder; chmod there only toggles read-only.
+    if os.name == "posix":
+        os.chmod(path, mode)
+
+
+def _create_keys(secret_dir: Path) -> _Keys:
+    keys = _Keys(vault=AESGCM.generate_key(KEY_BITS), ledger=secrets.token_bytes(LEDGER_KEY_BYTES))
+    path = secret_dir / KEYS_FILE
+    atomic_write_bytes(
+        path, json.dumps({"vault": keys.vault.hex(), "ledger": keys.ledger.hex()}).encode()
+    )
+    _restrict(path, PRIVATE_FILE_MODE)
+    return keys
+
+
+def _load_keys(secret_dir: Path) -> _Keys:
+    path = secret_dir / KEYS_FILE
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        return _Keys(vault=bytes.fromhex(stored["vault"]), ledger=bytes.fromhex(stored["ledger"]))
+    except FileNotFoundError:
+        raise VaultIntegrityError(f"vault keys not found at {path}") from None
+    except (ValueError, KeyError, TypeError) as error:
+        raise VaultIntegrityError(f"vault keys at {path} are damaged: {error}") from None
+
+
+def _encrypt(key: bytes, project_id: str, name: str, plaintext: bytes) -> bytes:
+    nonce = os.urandom(NONCE_BYTES)
+    return nonce + AESGCM(key).encrypt(nonce, plaintext, _associated_data(project_id, name))
+
+
+def _decrypt(key: bytes, project_id: str, path: Path) -> bytes:
+    blob = path.read_bytes()
+    nonce, ciphertext = blob[:NONCE_BYTES], blob[NONCE_BYTES:]
+    try:
+        return AESGCM(key).decrypt(nonce, ciphertext, _associated_data(project_id, path.name))
+    except InvalidTag:
+        raise VaultIntegrityError(f"{path} failed its integrity check; it was modified") from None
+
+
+def _associated_data(project_id: str, name: str) -> bytes:
+    return f"skeptic-vault:{project_id}:{name}".encode()
+
+
+def _mark_opened(marker: Path, project_id: str, candidate_id: str) -> None:
+    # Exclusive create: two concurrent openings cannot both succeed.
+    try:
+        with marker.open("x", encoding="utf-8") as file:
+            json.dump(
+                {"candidate_id": candidate_id, "opened_at": datetime.now(UTC).isoformat()}, file
+            )
+    except FileExistsError:
+        raise HoldoutAlreadyOpened(_already_opened_message(project_id)) from None
+
+
+def _already_opened_message(project_id: str) -> str:
+    return (
+        f"the holdout of project {project_id} was already opened once; "
+        "a second look would turn it into another dev set"
+    )
+
+
+def _ledger(workspace: Path, secret_dir: Path, keys: _Keys) -> Ledger:
+    return Ledger(
+        path=workspace / SKEPTIC_DIR / LEDGER_FILE,
+        key=keys.ledger,
+        head_path=secret_dir / LEDGER_HEAD_FILE,
+    )
