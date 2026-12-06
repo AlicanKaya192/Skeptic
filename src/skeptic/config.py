@@ -1,0 +1,133 @@
+"""Reading ``skeptic.toml`` and locating Skeptic's private storage."""
+
+import os
+import sys
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from skeptic.errors import SkepticError
+
+CONFIG_FILENAME = "skeptic.toml"
+HOME_ENV = "SKEPTIC_HOME"
+APP_DIR = "skeptic"
+DEFAULT_DEV_FRACTION = 0.2
+DEFAULT_HOLDOUT_FRACTION = 0.2
+
+_ALLOWED_KEYS = {
+    "data": {"path", "target"},
+    "split": {"dev", "holdout", "seed"},
+    "run": {"command", "predictions"},
+}
+_MISSING = object()
+
+
+class ConfigError(SkepticError):
+    pass
+
+
+@dataclass(frozen=True)
+class SplitSpec:
+    dev_fraction: float = DEFAULT_DEV_FRACTION
+    holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION
+    seed: int | None = None
+
+
+@dataclass(frozen=True)
+class RunSpec:
+    command: str
+    predictions: Path
+
+
+@dataclass(frozen=True)
+class Config:
+    workspace: Path
+    dataset: Path
+    target: str
+    split: SplitSpec
+    run: RunSpec
+
+
+def load_config(path: Path) -> Config:
+    """Read and validate ``skeptic.toml``; relative paths resolve against its folder."""
+    reader = _Reader(path, _read_toml(path))
+    reader.reject_unknown_keys()
+    workspace = path.resolve().parent
+    split = SplitSpec(
+        dev_fraction=reader.get("split", "dev", float, DEFAULT_DEV_FRACTION),
+        holdout_fraction=reader.get("split", "holdout", float, DEFAULT_HOLDOUT_FRACTION),
+        seed=reader.get("split", "seed", int, None),
+    )
+    _validate_split(path, split)
+    return Config(
+        workspace=workspace,
+        dataset=(workspace / reader.get("data", "path", str)).resolve(),
+        target=reader.get("data", "target", str),
+        split=split,
+        run=RunSpec(
+            command=reader.get("run", "command", str),
+            predictions=workspace / reader.get("run", "predictions", str),
+        ),
+    )
+
+
+def skeptic_home(environ: Mapping[str, str] | None = None) -> Path:
+    """Folder outside every workspace that holds keys, encrypted splits and vault state."""
+    env = os.environ if environ is None else environ
+    if override := env.get(HOME_ENV):
+        return Path(override)
+    if sys.platform == "win32":
+        local = env.get("LOCALAPPDATA")
+        return (Path(local) if local else Path.home() / "AppData" / "Local") / APP_DIR
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_DIR
+    data_home = env.get("XDG_DATA_HOME")
+    return (Path(data_home) if data_home else Path.home() / ".local" / "share") / APP_DIR
+
+
+def _read_toml(path: Path) -> dict[str, object]:
+    try:
+        with path.open("rb") as file:
+            return tomllib.load(file)
+    except FileNotFoundError:
+        raise ConfigError(f"{path}: config file not found") from None
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path}: invalid TOML: {error}") from None
+
+
+def _validate_split(path: Path, split: SplitSpec) -> None:
+    dev, holdout = split.dev_fraction, split.holdout_fraction
+    if dev <= 0 or holdout <= 0 or dev + holdout >= 1:
+        raise ConfigError(
+            f"{path}: split.dev and split.holdout must be above 0 and sum to less than 1 "
+            f"so train keeps rows (got dev={dev}, holdout={holdout})"
+        )
+
+
+@dataclass(frozen=True)
+class _Reader:
+    path: Path
+    table: dict[str, object]
+
+    def reject_unknown_keys(self) -> None:
+        for section, values in self.table.items():
+            if section not in _ALLOWED_KEYS:
+                raise ConfigError(f"{self.path}: unknown section [{section}]")
+            if not isinstance(values, dict):
+                raise ConfigError(f"{self.path}: [{section}] must be a table")
+            for key in values:
+                if key not in _ALLOWED_KEYS[section]:
+                    raise ConfigError(f"{self.path}: unknown key {section}.{key}")
+
+    def get(self, section: str, key: str, kind: type, default: object = _MISSING):
+        values = self.table.get(section, {})
+        if key not in values:
+            if default is _MISSING:
+                raise ConfigError(f"{self.path}: {section}.{key} is required")
+            return default
+        value = values[key]
+        accepted = (int, float) if kind is float else kind
+        if isinstance(value, bool) or not isinstance(value, accepted):
+            raise ConfigError(f"{self.path}: {section}.{key} must be a {kind.__name__}")
+        return kind(value)
