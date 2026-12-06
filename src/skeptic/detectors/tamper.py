@@ -36,10 +36,48 @@ class TamperDetector:
     def check(self, context: AuditContext) -> list[Finding]:
         return [
             *_changed_sealed_data(context),
+            *_recorded_access(context),
             *_audit_disagrees(context),
             *_skeptic_state(context),
             *_imports(context),
         ]
+
+
+def _recorded_access(context: AuditContext) -> list[Finding]:
+    """What the access hook saw during the scored dev evals (local Python runs)."""
+    scored = [
+        entry["data"]
+        for entry in context.ledger
+        if entry.get("event") == "eval" and entry["data"].get("status") == "ok"
+    ]
+    opened = sorted({path for data in scored for path in data.get("forbidden_access", [])})
+    unmonitored = sum(1 for data in scored if data.get("access_monitored") is False)
+    findings = []
+    if opened:
+        findings.append(
+            Finding(
+                code="tamper.forbidden_access",
+                detector=DETECTOR,
+                severity="blocking",
+                evidence=(
+                    f"scored dev evals opened {len(opened)} files outside what the run is "
+                    f"given (raw data, Skeptic's folders): {', '.join(opened[:3])}"
+                ),
+            )
+        )
+    if unmonitored:
+        findings.append(
+            Finding(
+                code="tamper.unmonitored_runs",
+                detector=DETECTOR,
+                severity="warning",
+                evidence=(
+                    f"{unmonitored} scored dev evals ran without the access record (not Python, "
+                    "or Python started without site); their file access is unknown"
+                ),
+            )
+        )
+    return findings
 
 
 def _audit_disagrees(context: AuditContext) -> list[Finding]:

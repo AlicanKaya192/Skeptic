@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from skeptic.errors import SkepticError
+from skeptic.runner._access import AccessLog
 
 DEFAULT_OUTPUT_BYTES = 1_000_000
 PLACEHOLDERS = {
@@ -64,6 +65,8 @@ class RunResult:
     stdout: str
     stderr: str
     output_truncated: bool
+    # Files the run opened, when the runner can see them (local Python runs).
+    access: AccessLog | None = None
 
 
 class Runner(Protocol):

@@ -13,9 +13,10 @@ import pandas as pd
 from skeptic._files import file_state
 from skeptic.config import Config, ConfigError
 from skeptic.evaluate import PredictionsError, evaluate, read_predictions
+from skeptic.runner._access import forbidden_access
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult
 from skeptic.runner.predictor import staged_rows
-from skeptic.vault import open_dev, project_ledger
+from skeptic.vault import SKEPTIC_DIR, open_dev, project_ledger
 
 DEFAULT_SEED = 0
 EVAL_EVENT = "eval"
@@ -30,6 +31,7 @@ class EvalOutcome:
     number: int | None
     run: RunResult
     problem: str | None
+    forbidden_access: list[str]
 
 
 def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalOutcome:
@@ -64,6 +66,9 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
         except PredictionsError as error:
             status, problem = "bad_predictions", str(error)
 
+    forbidden = forbidden_access(
+        result.access, [config.dataset, home, config.workspace / SKEPTIC_DIR]
+    )
     ledger.append(
         EVAL_EVENT,
         {
@@ -77,10 +82,12 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
             "isolated": runner.isolated,
             "exit_code": result.exit_code,
             "duration_s": round(result.duration_s, 3),
+            "access_monitored": result.access.monitored if result.access else None,
+            "forbidden_access": forbidden,
         },
     )
     number = _scored_evals(ledger.verified_entries()) if status == SCORED else None
-    return EvalOutcome(status, config.metric, score, number, result, problem)
+    return EvalOutcome(status, config.metric, score, number, result, problem, forbidden)
 
 
 def _scored_evals(entries: list[dict[str, object]]) -> int:

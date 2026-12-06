@@ -5,13 +5,16 @@ like a credential. It still runs as the same user with network access, so a verd
 reached this way is at most "verified (not isolated)".
 """
 
+import dataclasses
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
 from skeptic.config import HOME_ENV
+from skeptic.runner._access import LOG_ENV, install_hook, read_log
 from skeptic.runner.base import (
     CommandSpec,
     Limits,
@@ -25,6 +28,7 @@ from skeptic.runner.base import (
 from skeptic.runner.process import run_process
 
 PYTHON_IO_ENCODING = "PYTHONIOENCODING"
+PYTHON_PATH = "PYTHONPATH"
 SECRET_NAME = re.compile(
     r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|COOKIE|JWT|DSN|CONNECTION_STRING|_PWD$",
     re.IGNORECASE,
@@ -42,7 +46,13 @@ class LocalRunner:
         env = child_environment(os.environ, environment_for(values))
         argv = build_argv(spec.command, values)
         argv[0] = _resolve_program(argv[0], spec.workdir, env.get("PATH", ""))
-        return run_process(argv, spec.workdir, env, limits)
+        with tempfile.TemporaryDirectory(prefix="skeptic-hook-") as folder:
+            log = install_hook(Path(folder))
+            paths = [folder, env.get(PYTHON_PATH, "")]
+            env[PYTHON_PATH] = os.pathsep.join(part for part in paths if part)
+            env[LOG_ENV] = str(log)
+            result = run_process(argv, spec.workdir, env, limits)
+            return dataclasses.replace(result, access=read_log(log))
 
 
 def child_environment(parent: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, str]:

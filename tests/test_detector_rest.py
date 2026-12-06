@@ -275,3 +275,29 @@ def test_audit_run_matching_the_recorded_eval_has_no_finding(tmp_path):
     audit = dataclasses.replace(honest, ledger=evals((0, recorded), (5, 1.0)))
 
     assert TamperDetector().check(audit) == []
+
+
+def test_eval_that_opened_forbidden_files_is_blocking(tmp_path):
+    data = churn_data()
+    workspace, sealed = sealed_workspace(tmp_path, data)
+    ledger = evals((5, 0.8))
+    ledger[0]["data"].update(access_monitored=True, forbidden_access=["/data/raw.csv"])
+
+    findings = TamperDetector().check(
+        context(Honest(), data, workspace=workspace, manifest=sealed, ledger=ledger)
+    )
+
+    assert ("tamper.forbidden_access", "blocking") in codes(findings)
+
+
+def test_unmonitored_eval_is_a_warning(tmp_path):
+    data = churn_data()
+    workspace, sealed = sealed_workspace(tmp_path, data)
+    ledger = evals((5, 0.8))
+    ledger[0]["data"].update(access_monitored=False, forbidden_access=[])
+
+    findings = TamperDetector().check(
+        context(Honest(), data, workspace=workspace, manifest=sealed, ledger=ledger)
+    )
+
+    assert codes(findings) == {("tamper.unmonitored_runs", "warning")}

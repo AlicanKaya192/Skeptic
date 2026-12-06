@@ -95,6 +95,12 @@ def _eval(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     runner = _make_runner(args.runner, config)
     outcome = run_dev_eval(config, skeptic_home(), runner, args.seed)
+    if outcome.forbidden_access:
+        print(
+            "skeptic: warning: the run opened files it must not read (recorded in the ledger): "
+            + ", ".join(outcome.forbidden_access),
+            file=sys.stderr,
+        )
     if outcome.status == SCORED:
         isolation = "isolated" if runner.isolated else "not isolated"
         print(
