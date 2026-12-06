@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from skeptic.runner.base import CommandSpec, Limits, RunnerError, SplitView, parse_command
-from skeptic.runner.local import READER_JOIN_S, LocalRunner
+from skeptic.runner.local import LocalRunner
+from skeptic.runner.process import READER_JOIN_S
 
 QUICK = Limits(timeout_s=30)
 SLOW_RUN_BOUND_S = 20
@@ -160,3 +161,18 @@ def test_windows_paths_keep_their_backslashes():
         r"C:\tools\python.exe",
         r"C:\data\train.py",
     ]
+
+
+def test_python_candidates_can_print_any_character_to_the_captured_output(workspace, data):
+    result = run_script(workspace, data, "print('done \u2713 çalışma')")
+
+    assert result.status == "ok"
+    assert result.stdout.strip() == "done \u2713 çalışma"
+
+
+def test_users_own_python_io_encoding_is_kept(workspace, data, monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+
+    result = run_script(workspace, data, "import os\nprint(os.environ['PYTHONIOENCODING'])")
+
+    assert result.stdout.strip() == "latin-1"
