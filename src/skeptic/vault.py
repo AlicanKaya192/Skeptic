@@ -4,8 +4,8 @@ The workspace (readable by the agent) gets ``.skeptic/data/train.csv`` and the d
 without their target, plus a copy of ``manifest.json`` and the ledger. Dev labels, the
 holdout, the keys, the trusted manifest, the "holdout opened" marker and a registry of
 sealed workspaces live in the Skeptic home, outside the workspace, so deleting or editing
-workspace files cannot unlock a second split or a second look at the holdout. Dev labels and holdout are encrypted with AES-GCM, which also detects any
-change to the stored files.
+workspace files cannot unlock a second split or a second look at the holdout. Dev labels
+and holdout are encrypted with AES-GCM, which also detects any change to the stored files.
 """
 
 import hashlib
