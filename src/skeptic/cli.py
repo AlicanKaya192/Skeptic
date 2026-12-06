@@ -2,9 +2,8 @@
 
 import argparse
 from collections.abc import Sequence
-from importlib.metadata import version
 
-DISTRIBUTION_NAME = "skeptic-ml"
+from skeptic import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -15,7 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {version(DISTRIBUTION_NAME)}",
+        version=f"%(prog)s {__version__}",
     )
     return parser
 

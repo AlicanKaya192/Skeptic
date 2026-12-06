@@ -1,0 +1,91 @@
+import json
+import secrets
+
+import pytest
+
+from skeptic import __version__
+from skeptic.ledger import Ledger
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    return Ledger(
+        path=tmp_path / "workspace" / "ledger.jsonl",
+        key=secrets.token_bytes(32),
+        head_path=tmp_path / "home" / "ledger_head.json",
+    )
+
+
+def read_entries(ledger):
+    return [json.loads(line) for line in ledger.path.read_text(encoding="utf-8").splitlines()]
+
+
+def write_entries(ledger, entries):
+    lines = [json.dumps(entry) for entry in entries]
+    ledger.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_empty_ledger_verifies(ledger):
+    assert ledger.verify_chain() is True
+
+
+def test_appended_entries_verify(ledger):
+    ledger.append("vault_sealed", {"rows": 10})
+    ledger.append("eval", {"score": 0.5})
+
+    assert ledger.verify_chain() is True
+
+
+def test_entries_are_numbered_linked_and_record_skeptic_version(ledger):
+    first = ledger.append("vault_sealed", {})
+    ledger.append("eval", {})
+
+    entries = read_entries(ledger)
+
+    assert [entry["seq"] for entry in entries] == [1, 2]
+    assert entries[0]["mac"] == first
+    assert entries[1]["prev"] == first
+    assert {entry["skeptic_version"] for entry in entries} == {__version__}
+
+
+def test_edited_entry_fails_verification(ledger):
+    ledger.append("eval", {"score": 0.5})
+    ledger.append("eval", {"score": 0.6})
+    entries = read_entries(ledger)
+    entries[0]["data"]["score"] = 0.9
+    write_entries(ledger, entries)
+
+    assert ledger.verify_chain() is False
+
+
+def test_deleted_last_entry_fails_verification(ledger):
+    ledger.append("eval", {"score": 0.5})
+    ledger.append("holdout_opened", {"candidate": "c1"})
+    write_entries(ledger, read_entries(ledger)[:-1])
+
+    assert ledger.verify_chain() is False
+
+
+def test_chain_rebuilt_without_key_fails_verification(ledger):
+    ledger.append("eval", {"score": 0.5})
+    forger = Ledger(path=ledger.path, key=secrets.token_bytes(32), head_path=ledger.head_path)
+    ledger.path.unlink()
+    forger.head_path.unlink()
+    forger.append("eval", {"score": 0.9})
+
+    assert ledger.verify_chain() is False
+
+
+def test_missing_ledger_file_with_recorded_head_fails_verification(ledger):
+    ledger.append("eval", {})
+    ledger.path.unlink()
+
+    assert ledger.verify_chain() is False
+
+
+def test_malformed_line_fails_verification(ledger):
+    ledger.append("eval", {})
+    with ledger.path.open("a", encoding="utf-8") as file:
+        file.write("not json\n")
+
+    assert ledger.verify_chain() is False
