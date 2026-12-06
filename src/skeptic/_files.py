@@ -21,6 +21,15 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
+def file_state(path: Path) -> tuple[int, int] | None:
+    """Modification time and size, to tell whether a run wrote the file; None if absent."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
 @contextmanager
 def exclusive_lock(path: Path, timeout_s: float = LOCK_TIMEOUT_S) -> Iterator[None]:
     """Hold an OS lock on ``path`` across processes; the OS drops it if the holder dies."""

@@ -8,6 +8,7 @@ the number of looks at the dev set is known when the final gain is judged.
 from dataclasses import dataclass
 from pathlib import Path
 
+from skeptic._files import file_state
 from skeptic.config import Config, ConfigError
 from skeptic.evaluate import PredictionsError, evaluate, read_predictions
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult, SplitView
@@ -41,7 +42,7 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
     ledger.verified_entries()
 
     predictions = config.run.predictions
-    before = _file_state(predictions)
+    before = file_state(predictions)
     result = runner.run(
         CommandSpec(config.run.command, config.workspace, predictions),
         SplitView(train=dev.train, features=dev.features),
@@ -51,7 +52,7 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
     status, score, problem = result.status, None, None
     if result.status == SCORED:
         try:
-            if _file_state(predictions) == before:
+            if file_state(predictions) == before:
                 raise PredictionsError(f"predictions file {predictions} was not written by the run")
             values = read_predictions(predictions, rows=len(dev.labels))
             score = evaluate(values, dev.labels, config.metric)
@@ -75,14 +76,6 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
     )
     number = _scored_evals(ledger.verified_entries()) if status == SCORED else None
     return EvalOutcome(status, config.metric, score, number, result, problem)
-
-
-def _file_state(path: Path) -> tuple[int, int] | None:
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        return None
-    return stat.st_mtime_ns, stat.st_size
 
 
 def _scored_evals(entries: list[dict[str, object]]) -> int:
