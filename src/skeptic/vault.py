@@ -1,9 +1,10 @@
 """Splitting a dataset and keeping its dev labels and holdout away from the agent.
 
 The workspace (readable by the agent) gets ``.skeptic/data/train.csv`` and the dev rows
-without their target, plus ``manifest.json`` and the ledger. Dev labels, the holdout,
-the keys and the "holdout opened" marker live in the Skeptic home, outside the
-workspace. Dev labels and holdout are encrypted with AES-GCM, which also detects any
+without their target, plus a copy of ``manifest.json`` and the ledger. Dev labels, the
+holdout, the keys, the trusted manifest, the "holdout opened" marker and a registry of
+sealed workspaces live in the Skeptic home, outside the workspace, so deleting or editing
+workspace files cannot unlock a second split or a second look at the holdout. Dev labels and holdout are encrypted with AES-GCM, which also detects any
 change to the stored files.
 """
 
@@ -37,6 +38,7 @@ MANIFEST_FILE = "manifest.json"
 LEDGER_FILE = "ledger.jsonl"
 
 PROJECTS_DIR = "projects"
+WORKSPACES_DIR = "workspaces"
 KEYS_FILE = "keys.json"
 DEV_LABELS_FILE = "dev_labels.enc"
 HOLDOUT_FILE = "holdout.enc"
@@ -118,6 +120,18 @@ def seal(config: Config, home: Path) -> VaultManifest:
     split = _split(frame, config.split, seed)
 
     project_id = uuid.uuid4().hex
+    claim = _claim_workspace(home, config.workspace, project_id)
+    try:
+        return _write_vault(config, home, project_id, split, seed)
+    except BaseException:
+        # Release the claim so the user can retry; the half-written files are replaced then.
+        claim.unlink(missing_ok=True)
+        raise
+
+
+def _write_vault(
+    config: Config, home: Path, project_id: str, split: _Split, seed: int
+) -> VaultManifest:
     secret_dir = _create_secret_dir(home, project_id)
     keys = _create_keys(secret_dir)
     data_dir = config.workspace / SKEPTIC_DIR / DATA_DIR
@@ -141,8 +155,10 @@ def seal(config: Config, home: Path) -> VaultManifest:
         rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
         sha256=digests,
     )
-    manifest_text = json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n"
-    atomic_write_bytes(_manifest_path(config.workspace), manifest_text.encode("utf-8"))
+    manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
+    # The copy in the home is the trusted one; the workspace copy is for reading only.
+    atomic_write_bytes(secret_dir / MANIFEST_FILE, manifest_text)
+    atomic_write_bytes(_manifest_path(config.workspace), manifest_text)
     _ledger(config.workspace, secret_dir, keys).append(
         "vault_sealed",
         {"project_id": project_id, "seed": seed, "rows": manifest.rows, "sha256": digests},
@@ -152,42 +168,85 @@ def seal(config: Config, home: Path) -> VaultManifest:
 
 def open_once(workspace: Path, home: Path, candidate_id: str) -> HoldoutData:
     """Decrypt the holdout for ``candidate_id``; every later call raises HoldoutAlreadyOpened."""
-    manifest = read_manifest(workspace)
-    secret_dir = _secret_dir(home, manifest.project_id)
+    manifest, secret_dir = _sealed_project(workspace, home)
     keys = _load_keys(secret_dir)
     marker = secret_dir / OPENED_MARKER
     if marker.exists():
         raise HoldoutAlreadyOpened(_already_opened_message(manifest.project_id))
 
     plaintext = _decrypt(keys.vault, manifest.project_id, secret_dir / HOLDOUT_FILE)
-    _mark_opened(marker, manifest.project_id, candidate_id)
+    # Ledger first: if recording fails, the holdout is neither marked nor returned.
     _ledger(workspace, secret_dir, keys).append("holdout_opened", {"candidate_id": candidate_id})
+    _mark_opened(marker, manifest.project_id, candidate_id)
     return HoldoutData(frame=pd.read_csv(io.BytesIO(plaintext)), target=manifest.target)
 
 
 def read_manifest(workspace: Path) -> VaultManifest:
+    """The workspace copy of the manifest; informational, the agent can edit it."""
     path = _manifest_path(workspace)
     if not path.exists():
         raise NotSealedError(f"{workspace} is not sealed yet; run: skeptic init")
-    try:
-        manifest = VaultManifest(**json.loads(path.read_text(encoding="utf-8")))
-    except (ValueError, TypeError) as error:
-        raise VaultIntegrityError(f"{path} is damaged: {error}") from None
-    return manifest
+    return _load_manifest(path)
 
 
 def project_ledger(workspace: Path, home: Path) -> Ledger:
-    manifest = read_manifest(workspace)
-    secret_dir = _secret_dir(home, manifest.project_id)
+    _, secret_dir = _sealed_project(workspace, home)
     return _ledger(workspace, secret_dir, _load_keys(secret_dir))
+
+
+def _sealed_project(workspace: Path, home: Path) -> tuple[VaultManifest, Path]:
+    """Find the project through the home registry and check the workspace manifest against it."""
+    registry = _registry_path(home, workspace)
+    if not registry.exists():
+        raise NotSealedError(f"{workspace} is not sealed yet; run: skeptic init")
+    try:
+        project_id = json.loads(registry.read_text(encoding="utf-8"))["project_id"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise VaultIntegrityError(f"{registry} is damaged: {error}") from None
+    secret_dir = _secret_dir(home, project_id)
+    trusted = _load_manifest(secret_dir / MANIFEST_FILE)
+    if _load_manifest(_manifest_path(workspace)) != trusted:
+        raise VaultIntegrityError(
+            f"{_manifest_path(workspace)} differs from the sealed record; it was modified"
+        )
+    return trusted, secret_dir
+
+
+def _load_manifest(path: Path) -> VaultManifest:
+    try:
+        return VaultManifest(**json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        raise VaultIntegrityError(f"manifest {path} is missing") from None
+    except (ValueError, TypeError) as error:
+        raise VaultIntegrityError(f"{path} is damaged: {error}") from None
+
+
+def _registry_path(home: Path, workspace: Path) -> Path:
+    normalized = os.path.normcase(str(workspace.resolve()))
+    key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return home / WORKSPACES_DIR / f"{key}.json"
+
+
+def _claim_workspace(home: Path, workspace: Path, project_id: str) -> Path:
+    registry = _registry_path(home, workspace)
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    record = {"workspace": str(workspace.resolve()), "project_id": project_id}
+    try:
+        with registry.open("x", encoding="utf-8") as file:
+            json.dump(record, file, ensure_ascii=False)
+    except FileExistsError:
+        raise AlreadySealedError(_already_sealed_message(workspace)) from None
+    return registry
+
+
+def _already_sealed_message(workspace: Path) -> str:
+    return f"{workspace} is already sealed; a new split would let anyone pick a friendlier one"
 
 
 def _check_locations(config: Config, home: Path) -> None:
     workspace = config.workspace.resolve()
-    if _manifest_path(workspace).exists():
-        raise AlreadySealedError(
-            f"{workspace} is already sealed; a new split would let anyone pick a friendlier one"
-        )
+    if _manifest_path(workspace).exists() or _registry_path(home, workspace).exists():
+        raise AlreadySealedError(_already_sealed_message(workspace))
     if _is_inside(config.dataset, workspace):
         raise UnsafeLocationError(
             f"dataset {config.dataset} is inside the workspace {workspace}; move it outside "
@@ -293,11 +352,15 @@ def _encrypt(key: bytes, project_id: str, name: str, plaintext: bytes) -> bytes:
 
 
 def _decrypt(key: bytes, project_id: str, path: Path) -> bytes:
-    blob = path.read_bytes()
+    try:
+        blob = path.read_bytes()
+    except FileNotFoundError:
+        raise VaultIntegrityError(f"encrypted file {path} is missing") from None
     nonce, ciphertext = blob[:NONCE_BYTES], blob[NONCE_BYTES:]
     try:
         return AESGCM(key).decrypt(nonce, ciphertext, _associated_data(project_id, path.name))
-    except InvalidTag:
+    except (InvalidTag, ValueError):
+        # ValueError: the file is too short to even hold a nonce.
         raise VaultIntegrityError(f"{path} failed its integrity check; it was modified") from None
 
 

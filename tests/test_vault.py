@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -149,7 +150,74 @@ def test_manifest_project_id_cannot_point_outside_the_home(config, home):
     manifest["project_id"] = "../../elsewhere"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-    with pytest.raises(VaultIntegrityError, match="project id"):
+    with pytest.raises(VaultIntegrityError):
+        open_once(config.workspace, home, "c1")
+
+
+def edit_manifest(workspace: Path, **changes) -> None:
+    path = workspace / ".skeptic" / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest.update(changes)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_deleting_the_skeptic_folder_does_not_allow_a_new_split(config, home):
+    seal(config, home)
+    open_once(config.workspace, home, "c1")
+    shutil.rmtree(config.workspace / ".skeptic")
+
+    with pytest.raises(AlreadySealedError):
+        seal(config, home)
+
+
+def test_edited_manifest_target_is_rejected(config, home):
+    seal(config, home)
+    edit_manifest(config.workspace, target="x1")
+
+    with pytest.raises(VaultIntegrityError):
+        open_once(config.workspace, home, "c1")
+
+
+def test_manifest_cannot_point_to_another_project(tmp_path, home):
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    first = write_config(tmp_path / "first", dataset)
+    second = write_config(tmp_path / "second", dataset)
+    seal(first, home)
+    other = seal(second, home)
+    edit_manifest(first.workspace, project_id=other.project_id)
+
+    with pytest.raises(VaultIntegrityError):
+        open_once(first.workspace, home, "c1")
+    assert len(open_once(second.workspace, home, "c1").frame) == 20
+
+
+def test_failed_ledger_write_leaves_the_holdout_unopened(config, home):
+    seal(config, home)
+    ledger_path = config.workspace / ".skeptic" / "ledger.jsonl"
+    moved = ledger_path.with_name("ledger.moved")
+    ledger_path.rename(moved)
+    ledger_path.mkdir()
+
+    with pytest.raises(OSError):
+        open_once(config.workspace, home, "c1")
+
+    ledger_path.rmdir()
+    moved.rename(ledger_path)
+    open_once(config.workspace, home, "c1")
+    events = [json.loads(line)["event"] for line in ledger_path.read_text("utf-8").splitlines()]
+    assert events.count("holdout_opened") == 1
+
+
+@pytest.mark.parametrize("damage", ["empty", "missing"])
+def test_damaged_holdout_file_raises_integrity_error(config, home, damage):
+    seal(config, home)
+    encrypted = holdout_encrypted_file(home)
+    if damage == "empty":
+        encrypted.write_bytes(b"")
+    else:
+        encrypted.rename(encrypted.with_name("holdout.moved"))
+
+    with pytest.raises(VaultIntegrityError):
         open_once(config.workspace, home, "c1")
 
 

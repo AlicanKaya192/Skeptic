@@ -1,5 +1,6 @@
 """Reading ``skeptic.toml`` and locating Skeptic's private storage."""
 
+import math
 import os
 import sys
 import tomllib
@@ -97,8 +98,11 @@ def _read_toml(path: Path) -> dict[str, object]:
 
 
 def _validate_split(path: Path, split: SplitSpec) -> None:
+    if split.seed is not None and split.seed < 0:
+        raise ConfigError(f"{path}: split.seed must be 0 or greater (got {split.seed})")
     dev, holdout = split.dev_fraction, split.holdout_fraction
-    if dev <= 0 or holdout <= 0 or dev + holdout >= 1:
+    finite = math.isfinite(dev) and math.isfinite(holdout)
+    if not finite or dev <= 0 or holdout <= 0 or dev + holdout >= 1:
         raise ConfigError(
             f"{path}: split.dev and split.holdout must be above 0 and sum to less than 1 "
             f"so train keeps rows (got dev={dev}, holdout={holdout})"

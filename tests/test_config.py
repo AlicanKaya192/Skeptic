@@ -89,6 +89,20 @@ def test_split_fractions_must_leave_rows_for_every_part(tmp_path, dev, holdout):
         load_config(write_config(tmp_path, text))
 
 
+def test_nan_split_fraction_is_rejected(tmp_path):
+    text = MINIMAL_CONFIG + "\n[split]\ndev = nan\nholdout = 0.2\n"
+
+    with pytest.raises(ConfigError, match="split"):
+        load_config(write_config(tmp_path, text))
+
+
+def test_negative_seed_is_rejected(tmp_path):
+    text = MINIMAL_CONFIG + "\n[split]\nseed = -1\n"
+
+    with pytest.raises(ConfigError, match=r"split\.seed"):
+        load_config(write_config(tmp_path, text))
+
+
 def test_wrong_value_type_is_rejected(tmp_path):
     text = MINIMAL_CONFIG.replace('target = "churned"', "target = 3")
 

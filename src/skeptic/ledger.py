@@ -58,32 +58,35 @@ class Ledger:
         """True when every entry is intact, linked in order and ends at the recorded head."""
         try:
             head = self._read_head()
-            entries = self._read_entries()
+            previous = _EMPTY_HEAD
+            for line in self._read_lines():
+                entry = json.loads(line)
+                if not self._is_valid_successor(line, entry, previous):
+                    return False
+                previous = _Head(seq=entry["seq"], mac=entry["mac"])
         except (OSError, ValueError, KeyError, TypeError):
             return False
-
-        previous = _EMPTY_HEAD
-        for entry in entries:
-            if not self._is_valid_successor(entry, previous):
-                return False
-            previous = _Head(seq=entry["seq"], mac=entry["mac"])
         return previous == head
 
-    def _is_valid_successor(self, entry: object, previous: _Head) -> bool:
-        if not isinstance(entry, dict) or not isinstance(entry.get("mac"), str):
+    def _is_valid_successor(self, line: str, entry: object, previous: _Head) -> bool:
+        # Requiring the exact canonical text rules out duplicated keys and other
+        # edits that parse to the same object but read differently.
+        if not isinstance(entry, dict) or line != _canonical(entry):
+            return False
+        mac = entry.get("mac")
+        if not isinstance(mac, str):
             return False
         body = {name: value for name, value in entry.items() if name != "mac"}
         return (
-            hmac.compare_digest(entry["mac"], self._mac(body))
+            hmac.compare_digest(mac.encode("utf-8"), self._mac(body).encode("utf-8"))
             and entry.get("seq") == previous.seq + 1
             and entry.get("prev") == previous.mac
         )
 
-    def _read_entries(self) -> list[object]:
+    def _read_lines(self) -> list[str]:
         if not self.path.exists():
             return []
-        lines = self.path.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines]
+        return self.path.read_text(encoding="utf-8").splitlines()
 
     def _read_head(self) -> _Head:
         if not self.head_path.exists():

@@ -83,6 +83,23 @@ def test_missing_ledger_file_with_recorded_head_fails_verification(ledger):
     assert ledger.verify_chain() is False
 
 
+def test_non_hex_mac_fails_verification_without_raising(ledger):
+    ledger.append("eval", {})
+    entries = read_entries(ledger)
+    entries[0]["mac"] = "ğ"
+    write_entries(ledger, entries)
+
+    assert ledger.verify_chain() is False
+
+
+def test_line_with_a_duplicated_key_fails_verification(ledger):
+    ledger.append("eval", {})
+    line = ledger.path.read_text(encoding="utf-8").rstrip("\n")
+    ledger.path.write_text('{"event":"holdout_opened",' + line[1:] + "\n", encoding="utf-8")
+
+    assert ledger.verify_chain() is False
+
+
 def test_malformed_line_fails_verification(ledger):
     ledger.append("eval", {})
     with ledger.path.open("a", encoding="utf-8") as file:
