@@ -1,3 +1,4 @@
+import contextlib
 import json
 import sys
 import time
@@ -5,10 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from skeptic.runner import local
+from skeptic.runner._access import LOG_ENV
 from skeptic.runner.base import (
     CommandSpec,
     Limits,
     RunnerError,
+    RunResult,
     SplitView,
     build_argv,
     parse_command,
@@ -235,3 +239,20 @@ def test_processes_left_behind_after_a_normal_exit_are_stopped(workspace, data):
     assert time.monotonic() - started < READER_JOIN_S
     time.sleep(GRANDCHILD_SLEEP_S + 1 - (time.monotonic() - started))
     assert not survivor_marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete open files")
+def test_access_log_still_held_by_a_dying_process_does_not_crash_the_run(
+    workspace, data, monkeypatch
+):
+    # A killed job's processes close their handles a moment after the kill returns.
+    with contextlib.ExitStack() as held:
+
+        def run_and_leave_the_log_open(argv, workdir, env, limits):
+            held.enter_context(open(env[LOG_ENV], "a", encoding="utf-8"))
+            return RunResult("timeout", None, 0.1, "", "", False)
+
+        monkeypatch.setattr(local, "run_process", run_and_leave_the_log_open)
+        result = run_script(workspace, data, "pass\n")
+
+    assert result.status == "timeout"

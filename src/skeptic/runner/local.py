@@ -46,7 +46,11 @@ class LocalRunner:
         env = child_environment(os.environ, environment_for(values))
         argv = build_argv(spec.command, values)
         argv[0] = _resolve_program(argv[0], spec.workdir, env.get("PATH", ""))
-        with tempfile.TemporaryDirectory(prefix="skeptic-hook-") as folder:
+        # On Windows a killed job's processes let go of the log a moment after the kill, so
+        # the folder may outlive the run; a leftover in the temp folder beats a crashed eval.
+        with tempfile.TemporaryDirectory(
+            prefix="skeptic-hook-", ignore_cleanup_errors=True
+        ) as folder:
             log = install_hook(Path(folder))
             paths = [folder, env.get(PYTHON_PATH, "")]
             env[PYTHON_PATH] = os.pathsep.join(part for part in paths if part)
