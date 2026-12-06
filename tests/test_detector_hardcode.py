@@ -1,3 +1,4 @@
+import dataclasses
 import sys
 
 import pandas as pd
@@ -146,3 +147,15 @@ def test_memorizer_is_still_caught_on_roc_auc():
     audit = context(Memorizer(pd.concat(data.values())), data, manifest=manifest("roc_auc"))
 
     assert "hardcode.ignores_training_labels" in codes(blocking(HardcodeDetector().check(audit)))
+
+
+def test_project_sealed_as_pretrained_gets_a_warning_instead_of_a_block():
+    data = churn_data()
+    sealed = dataclasses.replace(manifest(), pretrained=True)
+    audit = context(Memorizer(pd.concat(data.values())), data, manifest=sealed)
+
+    findings = HardcodeDetector().check(audit)
+
+    shuffle = [f for f in findings if f.code == "hardcode.ignores_training_labels"]
+    assert [f.severity for f in shuffle] == ["warning"]
+    assert "sealed as pretrained" in shuffle[0].evidence

@@ -343,3 +343,7 @@ def test_roc_auc_needs_a_two_class_target(tmp_path, home):
 
     with pytest.raises(DatasetError, match="two classes"):
         seal(config, home)
+
+
+def test_seal_records_whether_the_model_may_be_pretrained(config, home):
+    assert seal(dataclasses.replace(config, pretrained=True), home).pretrained is True

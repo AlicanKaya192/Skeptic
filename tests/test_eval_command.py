@@ -254,3 +254,15 @@ def test_eval_and_audit_runs_see_the_same_kind_of_paths(tmp_path, home, capsys):
         assert not any(path.is_relative_to(workspace) for path in paths)
         shapes.add(tuple((path.parent.name[:12], path.name) for path in paths))
     assert shapes == {(("skeptic-run-", "train.csv"), ("skeptic-run-", "eval.csv"))}
+
+
+def test_pretrained_is_fixed_at_seal_and_cannot_be_switched_on_later(tmp_path, home, capsys):
+    _, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    text = config_path.read_text(encoding="utf-8").replace("[eval]", "[eval]\npretrained = true")
+    config_path.write_text(text, encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "sealed with pretrained = false" in capsys.readouterr().err

@@ -93,6 +93,7 @@ class VaultManifest:
     seed: int
     rows: dict[str, int]
     sha256: dict[str, str]
+    pretrained: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,7 @@ def _write_vault(
         seed=seed,
         rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
         sha256=digests,
+        pretrained=config.pretrained,
     )
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.

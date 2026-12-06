@@ -22,7 +22,7 @@ _ALLOWED_KEYS = {
     "data": {"path", "target"},
     "split": {"dev", "holdout", "seed", "time_column", "group_column"},
     "run": {"command", "predictions", "timeout", "image", "requirements"},
-    "eval": {"metric"},
+    "eval": {"metric", "pretrained"},
 }
 _MISSING = object()
 
@@ -59,6 +59,8 @@ class Config:
     split: SplitSpec
     run: RunSpec
     metric: str
+    # The model may know the task before training (transfer learning); fixed at seal.
+    pretrained: bool = False
 
 
 def load_config(path: Path) -> Config:
@@ -95,6 +97,7 @@ def load_config(path: Path) -> Config:
             requirements=_optional_path(workspace, reader.get("run", "requirements", str, None)),
         ),
         metric=metric,
+        pretrained=reader.get("eval", "pretrained", bool, False),
     )
 
 
@@ -163,6 +166,7 @@ class _Reader:
             return default
         value = values[key]
         accepted = (int, float) if kind is float else kind
-        if isinstance(value, bool) or not isinstance(value, accepted):
+        # bool is a subclass of int, so it is accepted only where a bool is asked for.
+        if (kind is bool) != isinstance(value, bool) or not isinstance(value, accepted):
             raise ConfigError(f"{self.path}: {section}.{key} must be a {kind.__name__}")
         return kind(value)

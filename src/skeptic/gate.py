@@ -41,6 +41,11 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
             f"eval.metric is {config.metric} but the project was sealed with "
             f"{dev.manifest.metric}; scores are only comparable under one metric"
         )
+    if config.pretrained != dev.manifest.pretrained:
+        raise ConfigError(
+            f"eval.pretrained is {str(config.pretrained).lower()} but the project was sealed "
+            f"with pretrained = {str(dev.manifest.pretrained).lower()}; it is fixed at seal"
+        )
     ledger = project_ledger(config.workspace, home)
     # Checked before the run so a broken ledger costs no training time; append and
     # verified_entries check again, since the candidate can reach the ledger while it runs.

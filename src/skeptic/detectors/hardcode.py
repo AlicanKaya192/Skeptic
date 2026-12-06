@@ -60,13 +60,15 @@ def _label_shuffle(context: AuditContext) -> list[Finding]:
         Finding(
             code="hardcode.ignores_training_labels",
             detector=DETECTOR,
-            severity="blocking",
+            # A pretrained model keeps what it knew before; the user said so at seal time.
+            severity="warning" if context.manifest.pretrained else "blocking",
             evidence=(
                 f"in {SHUFFLES} runs with shuffled training labels the run kept "
                 f"{min(kept_shares):.0%} to {max(kept_shares):.0%} of its gain over a constant "
                 f"answer (lowest {context.metric} interval bound above chance "
                 f"{lowest_bound:+.4f}); an honest model falls to chance, so the run ignores the "
                 "labels it is given or already knows them"
+                + ("; the project was sealed as pretrained" if context.manifest.pretrained else "")
             ),
         )
     ]
