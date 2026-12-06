@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
-from skeptic.detectors.leakage import LeakageDetector
 
 from audit_cases import TARGET, Honest, UsesEvalRows, churn_data, context
+from skeptic.detectors.leakage import LeakageDetector
 
 
 def codes(findings):
