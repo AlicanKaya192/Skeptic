@@ -45,18 +45,28 @@ def _prediction_column(frame: pd.DataFrame, path: Path) -> pd.Series:
 def evaluate(predictions: np.ndarray, y_true: np.ndarray, metric: str) -> float:
     spec = METRICS[metric]
     if spec.needs_numbers:
-        predictions = _as_numbers(predictions, metric)
-        y_true = _as_numbers(y_true, metric)
+        predictions = _predictions_as_numbers(predictions, metric)
+        y_true = _labels_as_numbers(y_true, metric)
     try:
         return spec.compute(y_true, predictions)
     except ValueError as error:
         raise PredictionsError(str(error)) from None
 
 
-def _as_numbers(values: np.ndarray, metric: str) -> np.ndarray:
+def _predictions_as_numbers(values: np.ndarray, metric: str) -> np.ndarray:
     try:
         return np.asarray(values, dtype=float)
     except ValueError:
         raise PredictionsError(
-            f"{metric} needs numbers, got values such as {values[0]!r}"
+            f"{metric} needs numeric predictions, got values such as {str(values[0])!r}"
+        ) from None
+
+
+def _labels_as_numbers(values: np.ndarray, metric: str) -> np.ndarray:
+    # Seal refuses such projects; the message must never echo a hidden label.
+    try:
+        return np.asarray(values, dtype=float)
+    except ValueError:
+        raise PredictionsError(
+            f"{metric} needs a numeric target, but the labels are text"
         ) from None

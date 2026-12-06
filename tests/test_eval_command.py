@@ -108,7 +108,8 @@ def test_failing_candidate_shows_its_error_and_keeps_secrets_out(
 ):
     monkeypatch.setenv("FAKE_API_KEY", "sk-should-never-leak")
     candidate = (
-        "import os, sys\nprint(dict(os.environ), file=sys.stderr)\nsys.exit('broken model')\n"
+        "import os, sys\nprint(os.environ.get('FAKE_API_KEY'), file=sys.stderr)\n"
+        "sys.exit('broken model')\n"
     )
     _, config_path = sealed_project(tmp_path, candidate)
     capsys.readouterr()
@@ -208,3 +209,21 @@ def test_unknown_runner_is_rejected(tmp_path, home):
 
     with pytest.raises(SystemExit):
         main(["eval", "--runner", "cloud", "--config", str(config_path)])
+
+
+@pytest.mark.parametrize("damage", ["delete", "garble"])
+def test_ledger_damaged_during_the_run_is_reported_not_counted(tmp_path, home, capsys, damage):
+    workspace, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    main(["eval", "--config", str(config_path)])
+    ledger = workspace / ".skeptic" / "ledger.jsonl"
+    action = "p.unlink()" if damage == "delete" else "p.write_text('not json\\n')"
+    damaging = f"import pathlib\np = pathlib.Path({str(ledger)!r})\n{action}\n" + PERFECT_CANDIDATE
+    (workspace / "candidate.py").write_text(damaging, encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "ledger" in captured.err
+    assert "eval #" not in captured.out

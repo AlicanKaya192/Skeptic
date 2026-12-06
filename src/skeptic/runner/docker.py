@@ -27,9 +27,11 @@ from skeptic.runner.base import (
     SplitView,
     build_argv,
     environment_for,
+    parse_posix_command,
     run_values,
 )
 from skeptic.runner.process import STOP_WAIT_S, run_process
+from skeptic.vault import SKEPTIC_DIR
 
 CONTAINER_WORKSPACE = "/workspace"
 CONTAINER_INPUT = "/skeptic/input"
@@ -87,6 +89,10 @@ def docker_run_argv(
 ) -> list[str]:
     """Arguments after ``docker`` for one isolated run of the candidate's command."""
     mounts = [_bind(spec.workdir, CONTAINER_WORKSPACE)]
+    skeptic_dir = spec.workdir / SKEPTIC_DIR
+    if skeptic_dir.is_dir():
+        # The ledger and the split files stay out of the candidate's reach.
+        mounts.append(_bind(skeptic_dir, f"{CONTAINER_WORKSPACE}/{SKEPTIC_DIR}") + ",readonly")
     train = _container_path(data.train, spec.workdir, "train.csv", mounts)
     features = _container_path(data.features, spec.workdir, "eval.csv", mounts)
     predictions = _workspace_path(spec.predictions, spec.workdir)
@@ -118,7 +124,7 @@ def docker_run_argv(
         *[argument for mount in mounts for argument in ("--mount", mount)],
         *[argument for item in env.items() for argument in ("--env", "=".join(item))],
         image,
-        *build_argv(spec.command, values),
+        *build_argv(spec.command, values, split=parse_posix_command),
     ]
 
 

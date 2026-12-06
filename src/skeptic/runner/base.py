@@ -11,8 +11,9 @@ variables, so a script can take them as arguments or read them from the environm
 """
 
 import os
+import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -26,6 +27,8 @@ PLACEHOLDERS = {
     "predictions": "SKEPTIC_PREDICTIONS",
     "seed": "SKEPTIC_SEED",
 }
+
+PLACEHOLDER = re.compile(r"\{(" + "|".join(PLACEHOLDERS) + r")\}")
 
 RunStatus = Literal["ok", "failed", "timeout"]
 
@@ -79,18 +82,34 @@ def environment_for(values: Mapping[str, str]) -> dict[str, str]:
     return {PLACEHOLDERS[name]: value for name, value in values.items()}
 
 
-def build_argv(command: str, values: Mapping[str, str]) -> list[str]:
-    """Split ``command`` first, then fill placeholders, so a path never needs quoting."""
-    argv = parse_command(command)
-    for name, value in values.items():
-        argv = [argument.replace(f"{{{name}}}", value) for argument in argv]
-    return argv
+def build_argv(
+    command: str,
+    values: Mapping[str, str],
+    split: Callable[[str], list[str]] | None = None,
+) -> list[str]:
+    """Split ``command`` first, then fill placeholders, so a path never needs quoting.
+
+    Placeholders are filled in one pass: text that a filled-in path happens to contain,
+    such as ``{seed}``, is left as it is.
+    """
+    argv = (split or parse_command)(command)
+    return [
+        PLACEHOLDER.sub(lambda match: values.get(match[1], match[0]), argument) for argument in argv
+    ]
 
 
 def parse_command(command: str) -> list[str]:
-    if not command.strip():
-        raise RunnerError("run.command is empty")
-    argv = _split_windows(command) if os.name == "nt" else shlex.split(command)
+    """Split with the rules of the host the command runs on."""
+    return _checked(command, _split_windows if os.name == "nt" else shlex.split)
+
+
+def parse_posix_command(command: str) -> list[str]:
+    """Split with shell rules, for commands that run in a Linux container."""
+    return _checked(command, shlex.split)
+
+
+def _checked(command: str, split: Callable[[str], list[str]]) -> list[str]:
+    argv = split(command) if command.strip() else []
     if not argv:
         raise RunnerError("run.command is empty")
     return argv

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -192,18 +193,18 @@ def test_manifest_cannot_point_to_another_project(tmp_path, home):
     assert len(open_once(second.workspace, home, "c1").frame) == 20
 
 
-def test_failed_ledger_write_leaves_the_holdout_unopened(config, home):
+def test_failed_ledger_write_leaves_the_holdout_unopened(config, home, monkeypatch):
     seal(config, home)
     ledger_path = config.workspace / ".skeptic" / "ledger.jsonl"
-    moved = ledger_path.with_name("ledger.moved")
-    ledger_path.rename(moved)
-    ledger_path.mkdir()
 
-    with pytest.raises(OSError):
-        open_once(config.workspace, home, "c1")
+    def failing_write(self, event, data):
+        raise OSError("disk full")
 
-    ledger_path.rmdir()
-    moved.rename(ledger_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Ledger, "_append_unlocked", failing_write)
+        with pytest.raises(OSError):
+            open_once(config.workspace, home, "c1")
+
     open_once(config.workspace, home, "c1")
     events = [json.loads(line)["event"] for line in ledger_path.read_text("utf-8").splitlines()]
     assert events.count("holdout_opened") == 1
@@ -320,3 +321,25 @@ def test_seal_interrupted_at_the_ledger_can_be_retried(config, home, monkeypatch
 
 def test_seal_fixes_the_metric_in_the_trusted_manifest(config, home):
     assert seal(config, home).metric == "accuracy"
+
+
+@pytest.mark.parametrize("metric", ["roc_auc", "rmse", "mae"])
+def test_numeric_metric_on_text_labels_is_refused_at_seal(tmp_path, home, metric):
+    dataset = tmp_path / "raw" / "data.csv"
+    dataset.parent.mkdir()
+    pd.DataFrame({"x1": range(50), TARGET: ["yes", "no"] * 25}).to_csv(dataset, index=False)
+    config = write_config(tmp_path / "project", dataset)
+    config = dataclasses.replace(config, metric=metric)
+
+    with pytest.raises(DatasetError, match=f"{metric} needs a numeric target"):
+        seal(config, home)
+
+
+def test_roc_auc_needs_a_two_class_target(tmp_path, home):
+    dataset = tmp_path / "raw" / "data.csv"
+    dataset.parent.mkdir()
+    pd.DataFrame({"x1": range(60), TARGET: [0, 1, 2] * 20}).to_csv(dataset, index=False)
+    config = dataclasses.replace(write_config(tmp_path / "project", dataset), metric="roc_auc")
+
+    with pytest.raises(DatasetError, match="two classes"):
+        seal(config, home)

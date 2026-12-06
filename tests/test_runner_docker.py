@@ -201,3 +201,36 @@ def test_default_image_matches_the_running_python():
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
 
     assert ImageSpec.default().base == f"python:{version}-slim"
+
+
+def test_skeptic_folder_is_mounted_read_only_over_the_workspace(workspace, data):
+    argv = run_argv(workspace, data)
+
+    mounts = [argv[index + 1] for index, item in enumerate(argv) if item == "--mount"]
+    assert any(
+        mount.endswith(f"target={CONTAINER_WORKSPACE}/.skeptic,readonly") for mount in mounts
+    )
+
+
+def test_container_command_is_split_with_posix_rules(workspace, data):
+    argv = run_argv(workspace, data, command="python -c 'import sys; print(1)'")
+
+    assert argv[argv.index("img:tag") + 1 :] == ["python", "-c", "import sys; print(1)"]
+
+
+@needs_engine
+def test_candidate_in_docker_cannot_change_the_ledger(workspace, data):
+    ledger = workspace / ".skeptic" / "ledger.jsonl"
+    ledger.write_text("original\n", encoding="utf-8")
+    body = (
+        "try:\n"
+        "    open('/workspace/.skeptic/ledger.jsonl', 'w').write('forged')\n"
+        "    print('changed')\n"
+        "except OSError:\n"
+        "    print('refused')\n"
+    )
+
+    result = run_in_docker(workspace, data, body)
+
+    assert result.stdout.strip() == "refused", result.stderr
+    assert ledger.read_text(encoding="utf-8") == "original\n"

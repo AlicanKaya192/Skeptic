@@ -5,8 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from skeptic.runner.base import CommandSpec, Limits, RunnerError, SplitView, parse_command
-from skeptic.runner.local import LocalRunner
+from skeptic.runner.base import (
+    CommandSpec,
+    Limits,
+    RunnerError,
+    SplitView,
+    build_argv,
+    parse_command,
+)
+from skeptic.runner.local import LocalRunner, child_environment
 from skeptic.runner.process import READER_JOIN_S
 
 QUICK = Limits(timeout_s=30)
@@ -176,3 +183,38 @@ def test_users_own_python_io_encoding_is_kept(workspace, data, monkeypatch):
     result = run_script(workspace, data, "import os\nprint(os.environ['PYTHONIOENCODING'])")
 
     assert result.stdout.strip() == "latin-1"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DB_PASS", "hunter2"),
+        ("SMTP_PASS", "hunter2"),
+        ("MYSQL_PWD", "hunter2"),
+        ("CI_JOB_JWT", "eyJhbGciOi"),
+        ("SENTRY_DSN", "https://abc@o1.ingest.sentry.io/1"),
+        ("AZURE_STORAGE_CONNECTION_STRING", "AccountKey=abc"),
+        ("DATABASE_URL", "postgres://user:hunter2@db:5432/app"),
+        ("HTTPS_PROXY", "http://user:hunter2@proxy:3128"),
+    ],
+)
+def test_common_credential_variables_are_removed(name, value):
+    assert name not in child_environment({name: value}, {})
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("PWD", "/home/u"), ("HTTPS_PROXY", "http://proxy:3128")]
+)
+def test_ordinary_variables_are_kept(name, value):
+    assert child_environment({name: value}, {})[name] == value
+
+
+def test_placeholder_text_inside_a_path_is_not_filled_again():
+    values = {"train": r"C:\w{seed}\train.csv", "seed": "7"}
+
+    assert build_argv("python t.py {train} {seed}", values) == [
+        "python",
+        "t.py",
+        r"C:\w{seed}\train.csv",
+        "7",
+    ]

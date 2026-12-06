@@ -25,7 +25,12 @@ from skeptic.runner.base import (
 from skeptic.runner.process import run_process
 
 PYTHON_IO_ENCODING = "PYTHONIOENCODING"
-SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE", re.IGNORECASE)
+SECRET_NAME = re.compile(
+    r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|COOKIE|JWT|DSN|CONNECTION_STRING|_PWD$",
+    re.IGNORECASE,
+)
+# user:password@ in a URL, as in DATABASE_URL or a proxy with a login.
+URL_WITH_PASSWORD = re.compile(r"://[^/\s@]*:[^/\s@]*@")
 
 
 class LocalRunner:
@@ -45,12 +50,16 @@ def child_environment(parent: Mapping[str, str], extra: Mapping[str, str]) -> di
     kept = {
         name: value
         for name, value in parent.items()
-        if not SECRET_NAME.search(name) and name.upper() != HOME_ENV
+        if not _looks_secret(name, value) and name.upper() != HOME_ENV
     }
     # Piped output falls back to the Windows ANSI code page, where a script that prints
     # fine in a terminal can crash on one character; the user's own choice still wins.
     kept.setdefault(PYTHON_IO_ENCODING, "utf-8")
     return {**kept, **extra}
+
+
+def _looks_secret(name: str, value: str) -> bool:
+    return bool(SECRET_NAME.search(name) or URL_WITH_PASSWORD.search(value))
 
 
 def _resolve_program(program: str, workdir: Path, search_path: str) -> str:

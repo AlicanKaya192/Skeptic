@@ -29,6 +29,7 @@ from skeptic._files import atomic_write_bytes
 from skeptic.config import Config, SplitSpec
 from skeptic.errors import SkepticError
 from skeptic.ledger import Ledger
+from skeptic.metrics import METRICS
 
 SKEPTIC_DIR = ".skeptic"
 DATA_DIR = "data"
@@ -125,8 +126,11 @@ def seal(config: Config, home: Path) -> VaultManifest:
     """Split the dataset once and lock dev labels and holdout outside the workspace."""
     _check_locations(config, home)
     frame = _read_dataset(config.dataset, config.target)
+    _check_metric_fits_target(frame[config.target], config.metric)
     seed = config.split.seed if config.split.seed is not None else secrets.randbelow(SEED_LIMIT)
     split = _split(frame, config.split, seed)
+    if config.metric == "roc_auc":
+        _check_both_classes_in_scored_parts(split, config.target)
 
     project_id = uuid.uuid4().hex
     claim = _claim_workspace(home, config.workspace, project_id)
@@ -308,6 +312,26 @@ def _check_locations(config: Config, home: Path) -> None:
 
 def _is_inside(path: Path, folder: Path) -> bool:
     return path.resolve().is_relative_to(folder.resolve())
+
+
+def _check_metric_fits_target(target: pd.Series, metric: str) -> None:
+    if METRICS[metric].needs_numbers and not pd.api.types.is_numeric_dtype(target):
+        raise DatasetError(
+            f"{metric} needs a numeric target, but '{target.name}' holds text; "
+            "encode it as numbers or use accuracy"
+        )
+    classes = target.nunique()
+    if metric == "roc_auc" and classes != 2:
+        raise DatasetError(f"roc_auc needs a target with two classes, found {classes}")
+
+
+def _check_both_classes_in_scored_parts(split: _Split, target: str) -> None:
+    for part, frame in (("dev", split.dev), ("holdout", split.holdout)):
+        if frame[target].nunique() < 2:
+            raise DatasetError(
+                f"the {part} part holds one class only, so roc_auc cannot be computed; "
+                "add rows or set another split.seed"
+            )
 
 
 def _read_dataset(path: Path, target: str) -> pd.DataFrame:

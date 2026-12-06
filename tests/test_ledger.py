@@ -1,11 +1,13 @@
 import json
 import secrets
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from skeptic import __version__
-from skeptic.ledger import Ledger
+from skeptic.ledger import Ledger, LedgerIntegrityError
 
 
 @pytest.fixture
@@ -121,3 +123,29 @@ def test_concurrent_appends_keep_one_unbroken_chain(ledger):
 
     assert ledger.verify_chain() is True
     assert len(read_entries(ledger)) == writers * appends_each
+
+
+def test_verification_during_appends_never_reports_a_false_break(ledger):
+    def append_some():
+        # Spaced like real evals, so the verifying thread gets the lock in between.
+        for number in range(30):
+            ledger.append("eval", {"n": number})
+            time.sleep(0.03)
+
+    writer = threading.Thread(target=append_some)
+    writer.start()
+    results = []
+    while writer.is_alive():
+        results.append(ledger.verify_chain())
+    writer.join()
+
+    assert len(results) > 5
+    assert all(results)
+
+
+def test_entries_of_a_broken_chain_are_refused(ledger):
+    ledger.append("eval", {"n": 1})
+    ledger.path.write_text("not json\n", encoding="utf-8")
+
+    with pytest.raises(LedgerIntegrityError):
+        ledger.verified_entries()

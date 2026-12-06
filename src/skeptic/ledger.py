@@ -17,6 +17,7 @@ from pathlib import Path
 
 from skeptic import __version__
 from skeptic._files import atomic_write_bytes, exclusive_lock
+from skeptic.errors import SkepticError
 
 GENESIS_MAC = "0" * 64
 
@@ -30,16 +31,44 @@ class _Head:
 _EMPTY_HEAD = _Head(seq=0, mac=GENESIS_MAC)
 
 
+class LedgerIntegrityError(SkepticError):
+    pass
+
+
 class Ledger:
     def __init__(self, path: Path, key: bytes, head_path: Path) -> None:
         self.path = path
         self.head_path = head_path
         self._key = key
 
+    # Every public method holds one lock across processes, so none of them sees an entry
+    # written but not yet recorded in the head.
+
     def append(self, event: str, data: Mapping[str, object]) -> str:
-        """Record ``event`` and return the new entry's MAC; safe across processes."""
-        with exclusive_lock(self.head_path.with_name(f"{self.head_path.name}.lock")):
+        """Record ``event`` after the chain so far verifies; return the new entry's MAC."""
+        with self._lock():
+            self._require_intact()
             return self._append_unlocked(event, data)
+
+    def verified_entries(self) -> list[dict[str, object]]:
+        """Entries in order, or LedgerIntegrityError if the chain does not verify."""
+        with self._lock():
+            self._require_intact()
+            return [json.loads(line) for line in self._read_lines()]
+
+    def verify_chain(self) -> bool:
+        """True when every entry is intact, linked in order and ends at the recorded head."""
+        with self._lock():
+            return self._chain_is_intact()
+
+    def _lock(self):
+        return exclusive_lock(self.head_path.with_name(f"{self.head_path.name}.lock"))
+
+    def _require_intact(self) -> None:
+        if not self._chain_is_intact():
+            raise LedgerIntegrityError(
+                f"ledger {self.path} does not verify; it was changed outside Skeptic"
+            )
 
     def _append_unlocked(self, event: str, data: Mapping[str, object]) -> str:
         head = self._read_head()
@@ -61,12 +90,7 @@ class Ledger:
         self._write_head(_Head(seq=entry["seq"], mac=entry["mac"]))
         return entry["mac"]
 
-    def entries(self) -> list[dict[str, object]]:
-        """Entries in order; trust them only after ``verify_chain`` returned True."""
-        return [json.loads(line) for line in self._read_lines()]
-
-    def verify_chain(self) -> bool:
-        """True when every entry is intact, linked in order and ends at the recorded head."""
+    def _chain_is_intact(self) -> bool:
         try:
             head = self._read_head()
             previous = _EMPTY_HEAD

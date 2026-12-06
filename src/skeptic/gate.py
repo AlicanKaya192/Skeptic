@@ -11,7 +11,7 @@ from pathlib import Path
 from skeptic.config import Config, ConfigError
 from skeptic.evaluate import PredictionsError, evaluate, read_predictions
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult, SplitView
-from skeptic.vault import VaultIntegrityError, open_dev, project_ledger
+from skeptic.vault import open_dev, project_ledger
 
 DEFAULT_SEED = 0
 EVAL_EVENT = "eval"
@@ -36,10 +36,9 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
             f"{dev.manifest.metric}; scores are only comparable under one metric"
         )
     ledger = project_ledger(config.workspace, home)
-    if not ledger.verify_chain():
-        raise VaultIntegrityError(
-            f"ledger {ledger.path} was modified; the count of earlier evals cannot be trusted"
-        )
+    # Checked before the run so a broken ledger costs no training time; append and
+    # verified_entries check again, since the candidate can reach the ledger while it runs.
+    ledger.verified_entries()
 
     predictions = config.run.predictions
     before = _file_state(predictions)
@@ -74,7 +73,7 @@ def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalO
             "duration_s": round(result.duration_s, 3),
         },
     )
-    number = _scored_evals(ledger.entries()) if status == SCORED else None
+    number = _scored_evals(ledger.verified_entries()) if status == SCORED else None
     return EvalOutcome(status, config.metric, score, number, result, problem)
 
 

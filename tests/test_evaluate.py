@@ -89,5 +89,12 @@ def test_missing_predictions_file_is_reported(tmp_path):
 
 
 def test_text_predictions_for_a_numeric_metric_are_rejected():
-    with pytest.raises(PredictionsError, match="numbers"):
+    with pytest.raises(PredictionsError, match="numeric predictions, got values such as 'high'"):
         evaluate(np.array(["high", "low"]), np.array([1.0, 0.0]), "rmse")
+
+
+def test_error_about_the_labels_does_not_reveal_a_label_value():
+    with pytest.raises(PredictionsError) as raised:
+        evaluate(np.array([0.1, 0.9]), np.array(["secret-label", "x"]), "roc_auc")
+
+    assert "secret-label" not in str(raised.value)
