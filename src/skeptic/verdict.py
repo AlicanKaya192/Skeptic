@@ -51,12 +51,14 @@ class Verdict:
 def judge(
     findings: Sequence[Finding],
     interval: GainInterval | None,
-    seed_gains: Sequence[float] = (),
+    seed_lows: Sequence[float] = (),
 ) -> tuple[str, str]:
     """(status, reason) in the plan's order: findings, the interval, its width, then seeds.
 
-    ``seed_gains`` are the candidate's holdout gains over the baseline under seeds the
-    agent never saw (positive is better); a gain one of them loses was luck (B-429).
+    ``seed_lows`` are the lower interval bounds of the candidate's holdout gain over the
+    baseline under each seed the agent never saw (positive is better). A gain that is not
+    clearly above zero under one of them was luck (B-429, B-432): beating a weak baseline
+    by noise does not count.
     """
     blocking = sum(1 for finding in findings if finding.severity == "blocking")
     if blocking:
@@ -74,10 +76,11 @@ def judge(
             f"the {interval.level:.0%} interval ({interval.width:.4f} wide) is wider than "
             f"the gain it measures ({interval.gain:+.4f}); more holdout rows are needed"
         )
-    lost = [gain for gain in seed_gains if gain <= 0]
+    lost = [low for low in seed_lows if low <= 0]
     if lost:
         return UNDERPOWERED, (
-            f"under {len(lost)} of {len(seed_gains)} unseen seeds the candidate did not beat "
-            f"the baseline on the holdout (worst {min(lost):+.4f}); the gain depends on the seed"
+            f"under {len(lost)} of {len(seed_lows)} unseen seeds the candidate did not clearly "
+            f"beat the baseline on the holdout (lowest interval bound {min(lost):+.4f}); the "
+            "gain depends on the seed"
         )
     return VERIFIED, f"the {interval.level:.0%} interval of the gain stays above zero"

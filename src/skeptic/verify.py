@@ -38,7 +38,7 @@ from skeptic.runner._access import AccessLog, forbidden_access
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunnerError, parse_command
 from skeptic.runner.predictor import CommandPredictor
 from skeptic.stats.bootstrap import GainInterval, paired_bootstrap
-from skeptic.stats.reseed import fresh_seeds, reseed
+from skeptic.stats.reseed import fresh_seeds
 from skeptic.vault import (
     SKEPTIC_DIR,
     VaultManifest,
@@ -54,6 +54,8 @@ from skeptic.verdict import Verdict, judge
 VERIFY_EVENT = "verify"
 DETECTOR = "verify"
 FRESH_SEEDS = 5
+# Enough for a lower bound per unseen seed; the main interval keeps the full count.
+SEED_RESAMPLES = 2_000
 CHANCE_BASELINE = "constant prediction (chance)"
 CANDIDATE_ID_CHARS = 16
 PYTHON_SUFFIX = ".py"
@@ -88,6 +90,8 @@ class _HoldoutScores:
     candidate: float
     baseline: float
     seeds: tuple[float, ...]
+    # Lower interval bound of the gain over the baseline under each unseen seed.
+    seed_lows: tuple[float, ...]
 
 
 def verify(config: Config, home: Path, runner: Runner) -> Verdict:
@@ -181,26 +185,31 @@ def _score_holdout(audit: _Audit, holdout: pd.DataFrame) -> _HoldoutScores:
     labels = holdout[audit.manifest.target].to_numpy()
     candidate = audit.candidate.predict(context.train, features, context.seed)
     baseline = audit.baseline.predict(context.train, features, context.seed)
-    reseeded = reseed(
-        lambda seed: evaluate(
-            audit.candidate.predict(context.train, features, seed), labels, metric
-        ),
-        fresh_seeds(FRESH_SEEDS),
-    )
+    scores, lows = [], []
+    for seed in fresh_seeds(FRESH_SEEDS):
+        answers = audit.candidate.predict(context.train, features, seed)
+        scores.append(evaluate(answers, labels, metric))
+        # Clearly above the baseline, not just above it by noise (B-432).
+        lows.append(
+            paired_bootstrap(
+                labels, answers, baseline, metric, SEED_RESAMPLES, seed=audit.manifest.seed
+            ).low
+        )
     return _HoldoutScores(
         interval=paired_bootstrap(labels, candidate, baseline, metric, seed=audit.manifest.seed),
         candidate=evaluate(candidate, labels, metric),
         baseline=evaluate(baseline, labels, metric),
-        seeds=reseeded.scores,
+        seeds=tuple(scores),
+        seed_lows=tuple(lows),
     )
 
 
 def _conclude(
     audit: _Audit, findings: list[Finding], opened: bool, scores: _HoldoutScores | None
 ) -> Verdict:
-    sign = _sign(audit.config.metric)
-    seed_gains = tuple(sign * (score - scores.baseline) for score in scores.seeds) if scores else ()
-    status, reason = judge(findings, scores.interval if scores else None, seed_gains)
+    status, reason = judge(
+        findings, scores.interval if scores else None, scores.seed_lows if scores else ()
+    )
     verdict = Verdict(
         status=status,
         reason=reason,

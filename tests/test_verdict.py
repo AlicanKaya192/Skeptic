@@ -37,15 +37,16 @@ def test_an_interval_wider_than_the_gain_means_underpowered():
     assert judge([], interval(0.1, 0.01, 0.25))[0] == UNDERPOWERED
 
 
-def test_a_gain_that_some_unseen_seed_loses_is_underpowered():
-    status, reason = judge([], interval(0.3, 0.2, 0.4), seed_gains=(0.2, -0.01, 0.1))
+def test_a_gain_not_clearly_above_zero_under_some_unseen_seed_is_underpowered():
+    # Lower interval bounds of the gain under each unseen seed.
+    status, reason = judge([], interval(0.3, 0.2, 0.4), seed_lows=(0.2, -0.01, 0.1))
 
     assert status == UNDERPOWERED
     assert "1 of 3 unseen seeds" in reason
 
 
-def test_a_gain_every_unseen_seed_keeps_is_verified():
-    assert judge([], interval(0.3, 0.2, 0.4), seed_gains=(0.2, 0.25, 0.1))[0] == VERIFIED
+def test_a_gain_clearly_above_zero_under_every_unseen_seed_is_verified():
+    assert judge([], interval(0.3, 0.2, 0.4), seed_lows=(0.2, 0.25, 0.1))[0] == VERIFIED
 
 
 def test_a_clear_gain_without_blocking_findings_is_verified():
