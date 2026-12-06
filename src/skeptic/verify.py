@@ -198,7 +198,9 @@ def _score_holdout(audit: _Audit, holdout: pd.DataFrame) -> _HoldoutScores:
 def _conclude(
     audit: _Audit, findings: list[Finding], opened: bool, scores: _HoldoutScores | None
 ) -> Verdict:
-    status, reason = judge(findings, scores.interval if scores else None)
+    sign = _sign(audit.config.metric)
+    seed_gains = tuple(sign * (score - scores.baseline) for score in scores.seeds) if scores else ()
+    status, reason = judge(findings, scores.interval if scores else None, seed_gains)
     verdict = Verdict(
         status=status,
         reason=reason,

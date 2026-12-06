@@ -48,8 +48,16 @@ class Verdict:
         return tuple(finding for finding in self.findings if finding.severity == "blocking")
 
 
-def judge(findings: Sequence[Finding], interval: GainInterval | None) -> tuple[str, str]:
-    """(status, reason) in the plan's order: findings, then the interval, then its width."""
+def judge(
+    findings: Sequence[Finding],
+    interval: GainInterval | None,
+    seed_gains: Sequence[float] = (),
+) -> tuple[str, str]:
+    """(status, reason) in the plan's order: findings, the interval, its width, then seeds.
+
+    ``seed_gains`` are the candidate's holdout gains over the baseline under seeds the
+    agent never saw (positive is better); a gain one of them loses was luck (B-429).
+    """
     blocking = sum(1 for finding in findings if finding.severity == "blocking")
     if blocking:
         plural = "" if blocking == 1 else "s"
@@ -65,5 +73,11 @@ def judge(findings: Sequence[Finding], interval: GainInterval | None) -> tuple[s
         return UNDERPOWERED, (
             f"the {interval.level:.0%} interval ({interval.width:.4f} wide) is wider than "
             f"the gain it measures ({interval.gain:+.4f}); more holdout rows are needed"
+        )
+    lost = [gain for gain in seed_gains if gain <= 0]
+    if lost:
+        return UNDERPOWERED, (
+            f"under {len(lost)} of {len(seed_gains)} unseen seeds the candidate did not beat "
+            f"the baseline on the holdout (worst {min(lost):+.4f}); the gain depends on the seed"
         )
     return VERIFIED, f"the {interval.level:.0%} interval of the gain stays above zero"

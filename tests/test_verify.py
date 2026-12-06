@@ -1,6 +1,7 @@
 import json
 import shutil
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -102,6 +103,8 @@ def test_a_clean_good_candidate_is_verified_but_not_isolated_locally(tmp_path, h
     assert "verified (not isolated)" in output
     report = (workspace / REPORT).read_text(encoding="utf-8")
     assert "best of 2 dev evals" in report
+    html_report = (workspace / "skeptic-report.html").read_text(encoding="utf-8")
+    assert "verified (not isolated)" in html_report
     assert "95% interval" in report
     assert "0 blocking" in report
     [entry] = [e for e in ledger_events(workspace) if e["event"] == "verify"]
@@ -136,6 +139,9 @@ def test_code_that_reads_the_raw_data_is_not_verified_and_the_holdout_stays_seal
     report = (workspace / REPORT).read_text(encoding="utf-8")
     assert "leakage.reads_raw_dataset" in report
     assert "candidate.py:2" in report
+    # The raw data lives under the home folder here; its owner's name stays out.
+    for text in (report, (workspace / "skeptic-report.html").read_text(encoding="utf-8")):
+        assert not names_home(text)
     assert "not opened" in report
     assert not any(e["event"] == "holdout_opened" for e in ledger_events(workspace))
 
@@ -195,6 +201,12 @@ def test_a_baseline_set_after_sealing_is_refused(tmp_path, home, capsys):
 
     assert exit_code == 1
     assert "sealed with no baseline" in capsys.readouterr().err
+
+
+def names_home(text):
+    home = str(Path.home())
+    spellings = {home, home.replace("\\", "\\\\"), Path.home().as_posix()}
+    return any(spelling in text for spelling in spellings)
 
 
 def blocking_codes(workspace):
@@ -279,6 +291,21 @@ def test_a_candidate_that_fails_on_the_holdout_gets_a_recorded_verdict(tmp_path,
     report = (workspace / REPORT).read_text(encoding="utf-8")
     assert "failed on the holdout" in report
     assert [e["event"] for e in ledger_events(workspace)][-2:] == ["holdout_opened", "verify"]
+
+
+def test_a_gain_that_only_the_agents_seed_shows_is_underpowered(tmp_path, home, capsys):
+    # Under any other seed the candidate turns every answer around.
+    rule = '(rows["x1"] > cut)'
+    lucky = LEARNER.replace(rule, f'({rule} ^ (os.environ["SKEPTIC_SEED"] != "0"))')
+    assert lucky != LEARNER
+    workspace, config = project(tmp_path, lucky)
+    capsys.readouterr()
+
+    exit_code = main(["verify", "--config", config])
+
+    assert exit_code == 2
+    assert "underpowered" in capsys.readouterr().out
+    assert "unseen seeds" in (workspace / REPORT).read_text(encoding="utf-8")
 
 
 def test_verify_without_a_scored_eval_asks_for_one(tmp_path, home, capsys):

@@ -37,6 +37,17 @@ def test_an_interval_wider_than_the_gain_means_underpowered():
     assert judge([], interval(0.1, 0.01, 0.25))[0] == UNDERPOWERED
 
 
+def test_a_gain_that_some_unseen_seed_loses_is_underpowered():
+    status, reason = judge([], interval(0.3, 0.2, 0.4), seed_gains=(0.2, -0.01, 0.1))
+
+    assert status == UNDERPOWERED
+    assert "1 of 3 unseen seeds" in reason
+
+
+def test_a_gain_every_unseen_seed_keeps_is_verified():
+    assert judge([], interval(0.3, 0.2, 0.4), seed_gains=(0.2, 0.25, 0.1))[0] == VERIFIED
+
+
 def test_a_clear_gain_without_blocking_findings_is_verified():
     assert judge([WARNING], interval(0.3, 0.2, 0.4))[0] == VERIFIED
 
@@ -88,8 +99,9 @@ def test_report_lists_findings_with_their_location():
 
 
 @pytest.mark.parametrize("status", [VERIFIED, NOT_VERIFIED, UNDERPOWERED])
-def test_report_never_calls_a_claim_refuted(status):
-    text = render(verdict(status=status, findings=[BLOCKING, WARNING])).lower()
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_report_never_calls_a_claim_refuted(status, fmt):
+    text = render(verdict(status=status, findings=[BLOCKING, WARNING]), fmt).lower()
 
     assert not any(word in text for word in NEVER_SAID)
 
@@ -103,5 +115,40 @@ def test_report_keeps_a_pipe_in_evidence_inside_its_table_cell():
 
 
 def test_unknown_report_format_is_refused():
-    with pytest.raises(ValueError, match="html"):
-        render(verdict(), "html")
+    with pytest.raises(ValueError, match="pdf"):
+        render(verdict(), "pdf")
+
+
+def test_report_replaces_private_folders_with_short_names(tmp_path):
+    home = tmp_path / "Someone"
+    leak = Finding("leakage.reads_raw_dataset", "leakage", "blocking", f"reads {home / 'raw.csv'}")
+    shared = verdict(
+        findings=[leak], baseline=f'"{home / "venv" / "python.exe"}" baseline.py', opened=False
+    )
+
+    for fmt in ("markdown", "html"):
+        text = render(shared, fmt, paths={home: "~"})
+        assert "Someone" not in text
+        assert "raw.csv" in text
+
+
+def test_html_report_escapes_what_the_candidate_wrote():
+    odd = Finding("leakage.x", "leakage", "warning", "<script>alert(1)</script>", "<b>.py:1")
+
+    text = render(verdict(findings=[odd]), "html")
+
+    assert "<script>" not in text
+    assert "&lt;script&gt;" in text
+    assert "<b>" not in text
+
+
+def test_html_report_shows_the_verdict_and_the_gain():
+    text = render(verdict(isolated=False), "html")
+
+    assert text.startswith("<!DOCTYPE html>")
+    assert "verified (not isolated)" in text
+    assert "+0.2000 to +0.4200" in text
+
+
+def test_report_shows_the_holdout_scores_under_unseen_seeds():
+    assert "0.8000 to 0.8200" in render(verdict())

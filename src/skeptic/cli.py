@@ -9,7 +9,7 @@ from skeptic import __version__
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
-from skeptic.report import render
+from skeptic.report import HTML, MARKDOWN, render
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
@@ -22,7 +22,8 @@ SUCCESS_EXIT_CODE = 0
 USER_ERROR_EXIT_CODE = 1
 # The check ran, but the claim could not be verified; scripts and CI can tell it apart.
 NOT_VERIFIED_EXIT_CODE = 2
-REPORT_FILE = "skeptic-report.md"
+REPORT_NAME = "skeptic-report"
+REPORTS = ((MARKDOWN, ".md"), (HTML, ".html"))
 LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
 
@@ -134,11 +135,16 @@ def _eval(args: argparse.Namespace) -> int:
 def _verify(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     verdict = verify(config, skeptic_home(), _make_runner(args.runner, config))
-    report = config.workspace / REPORT_FILE
-    report.write_text(render(verdict), encoding="utf-8", newline=LINE_END)
+    # Reports are made to be shared, so folders that name a person get short names.
+    private = {config.workspace: ".", Path.home(): "~"}
+    written = []
+    for fmt, suffix in REPORTS:
+        report = config.workspace / f"{REPORT_NAME}{suffix}"
+        report.write_text(render(verdict, fmt, private), encoding="utf-8", newline=LINE_END)
+        written.append(str(report))
     print(f"{verdict.label}: {verdict.reason}")
     print(_gain_line(verdict))
-    print(f"report: {report}")
+    print(f"report: {', '.join(written)}")
     return SUCCESS_EXIT_CODE if verdict.status == VERIFIED else NOT_VERIFIED_EXIT_CODE
 
 
