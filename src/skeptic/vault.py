@@ -101,6 +101,14 @@ class HoldoutData:
 
 
 @dataclass(frozen=True)
+class DevSplit:
+    manifest: VaultManifest
+    train: Path
+    features: Path
+    labels: np.ndarray
+
+
+@dataclass(frozen=True)
 class _Keys:
     vault: bytes
     ledger: bytes
@@ -191,6 +199,33 @@ def open_once(workspace: Path, home: Path, candidate_id: str) -> HoldoutData:
     _ledger(workspace, secret_dir, keys).append("holdout_opened", {"candidate_id": candidate_id})
     _mark_opened(marker, manifest.project_id, candidate_id)
     return HoldoutData(frame=pd.read_csv(io.BytesIO(plaintext)), target=manifest.target)
+
+
+def open_dev(workspace: Path, home: Path) -> DevSplit:
+    """The agent's split files, checked against the seal, and the hidden dev labels."""
+    manifest, secret_dir = _sealed_project(workspace, home)
+    data_dir = workspace / SKEPTIC_DIR / DATA_DIR
+    for name in (TRAIN_FILE, DEV_FEATURES_FILE):
+        _check_sealed_digest(data_dir / name, manifest.sha256[name])
+    keys = _load_keys(secret_dir)
+    labels = _decrypt(keys.vault, manifest.project_id, secret_dir / DEV_LABELS_FILE)
+    return DevSplit(
+        manifest=manifest,
+        train=data_dir / TRAIN_FILE,
+        features=data_dir / DEV_FEATURES_FILE,
+        labels=pd.read_csv(io.BytesIO(labels))[manifest.target].to_numpy(),
+    )
+
+
+def _check_sealed_digest(path: Path, expected: str) -> None:
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        raise VaultIntegrityError(f"{path} is missing; it was written at seal time") from None
+    if actual != expected:
+        raise VaultIntegrityError(
+            f"{path} differs from the sealed copy; restore it so scores stay comparable"
+        )
 
 
 def read_manifest(workspace: Path) -> VaultManifest:

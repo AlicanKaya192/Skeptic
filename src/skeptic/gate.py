@@ -1,0 +1,94 @@
+"""``skeptic eval``: the only place a candidate gets a dev score.
+
+The candidate's own command produces predictions; Skeptic scores them in its own process
+against dev labels the candidate never sees, and records every attempt in the ledger so
+the number of looks at the dev set is known when the final gain is judged.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from skeptic.config import Config, ConfigError
+from skeptic.evaluate import PredictionsError, evaluate, read_predictions
+from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult, SplitView
+from skeptic.vault import VaultIntegrityError, open_dev, project_ledger
+
+DEFAULT_SEED = 0
+EVAL_EVENT = "eval"
+SCORED = "ok"
+
+
+@dataclass(frozen=True)
+class EvalOutcome:
+    status: str
+    metric: str
+    score: float | None
+    number: int | None
+    run: RunResult
+    problem: str | None
+
+
+def run_dev_eval(config: Config, home: Path, runner: Runner, seed: int) -> EvalOutcome:
+    dev = open_dev(config.workspace, home)
+    if config.metric != dev.manifest.metric:
+        raise ConfigError(
+            f"eval.metric is {config.metric} but the project was sealed with "
+            f"{dev.manifest.metric}; scores are only comparable under one metric"
+        )
+    ledger = project_ledger(config.workspace, home)
+    if not ledger.verify_chain():
+        raise VaultIntegrityError(
+            f"ledger {ledger.path} was modified; the count of earlier evals cannot be trusted"
+        )
+
+    predictions = config.run.predictions
+    before = _file_state(predictions)
+    result = runner.run(
+        CommandSpec(config.run.command, config.workspace, predictions),
+        SplitView(train=dev.train, features=dev.features),
+        seed,
+        Limits(timeout_s=config.run.timeout_s),
+    )
+    status, score, problem = result.status, None, None
+    if result.status == SCORED:
+        try:
+            if _file_state(predictions) == before:
+                raise PredictionsError(f"predictions file {predictions} was not written by the run")
+            values = read_predictions(predictions, rows=len(dev.labels))
+            score = evaluate(values, dev.labels, config.metric)
+        except PredictionsError as error:
+            status, problem = "bad_predictions", str(error)
+
+    ledger.append(
+        EVAL_EVENT,
+        {
+            "split": "dev",
+            "status": status,
+            "metric": config.metric,
+            "score": score,
+            "seed": seed,
+            "command": config.run.command,
+            "runner": runner.name,
+            "isolated": runner.isolated,
+            "exit_code": result.exit_code,
+            "duration_s": round(result.duration_s, 3),
+        },
+    )
+    number = _scored_evals(ledger.entries()) if status == SCORED else None
+    return EvalOutcome(status, config.metric, score, number, result, problem)
+
+
+def _file_state(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _scored_evals(entries: list[dict[str, object]]) -> int:
+    return sum(
+        1
+        for entry in entries
+        if entry.get("event") == EVAL_EVENT and entry["data"].get("status") == SCORED
+    )

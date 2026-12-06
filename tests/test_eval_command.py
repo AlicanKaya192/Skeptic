@@ -1,0 +1,179 @@
+import json
+import sys
+
+import pytest
+
+from project_files import write_config_file, write_dataset
+from skeptic.cli import main
+
+# x1 = index / 2 and the target is index % 2, so this rule is always right.
+PERFECT_CANDIDATE = """
+import os
+import pandas as pd
+rows = pd.read_csv(os.environ["SKEPTIC_EVAL"])
+pd.DataFrame({"prediction": (rows["x1"] * 2).round().astype(int) % 2}).to_csv(
+    os.environ["SKEPTIC_PREDICTIONS"], index=False
+)
+"""
+CONSTANT_CANDIDATE = """
+import os
+import pandas as pd
+rows = pd.read_csv(os.environ["SKEPTIC_EVAL"])
+pd.DataFrame({"prediction": [0] * len(rows)}).to_csv(os.environ["SKEPTIC_PREDICTIONS"], index=False)
+"""
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SKEPTIC_HOME", str(home))
+    return home
+
+
+def sealed_project(tmp_path, candidate, run_extra=""):
+    workspace = tmp_path / "Masaüstü" / "çalışma alanı"
+    config_path = write_config_file(
+        workspace,
+        write_dataset(tmp_path / "raw" / "data.csv"),
+        command=f'"{sys.executable}" candidate.py',
+        run_extra=run_extra,
+    )
+    (workspace / "candidate.py").write_text(candidate, encoding="utf-8")
+    assert main(["init", "--config", str(config_path)]) == 0
+    return workspace, config_path
+
+
+def eval_entries(workspace):
+    lines = (workspace / ".skeptic" / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+    return [entry for entry in map(json.loads, lines) if entry["event"] == "eval"]
+
+
+def test_eval_scores_the_candidate_on_hidden_dev_labels_and_counts_it(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 0
+    output = capsys.readouterr().out
+    assert "dev accuracy 1.0000" in output
+    assert "eval #1" in output
+    [entry] = eval_entries(workspace)
+    assert entry["data"]["status"] == "ok"
+    assert entry["data"]["score"] == 1.0
+    assert entry["data"]["metric"] == "accuracy"
+
+
+def test_every_scored_eval_is_numbered(tmp_path, home, capsys):
+    _, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    main(["eval", "--config", str(config_path)])
+    capsys.readouterr()
+
+    main(["eval", "--config", str(config_path)])
+
+    assert "eval #2" in capsys.readouterr().out
+
+
+def test_score_comes_from_the_real_dev_labels(tmp_path, home, capsys):
+    _, config_path = sealed_project(tmp_path, CONSTANT_CANDIDATE)
+    capsys.readouterr()
+
+    main(["eval", "--config", str(config_path)])
+
+    # The dev rows hold both classes, so always answering 0 cannot be perfect.
+    score = float(capsys.readouterr().out.split("dev accuracy ")[1].split()[0])
+    assert 0 < score < 1
+
+
+def test_endless_candidate_times_out_without_crashing_the_cli(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(
+        tmp_path, "while True:\n    pass\n", run_extra="timeout = 2\n"
+    )
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "stopped after the 2 s limit (run.timeout)" in error
+    assert "Traceback" not in error
+    [entry] = eval_entries(workspace)
+    assert entry["data"]["status"] == "timeout"
+    assert entry["data"]["score"] is None
+
+
+def test_failing_candidate_shows_its_error_and_keeps_secrets_out(
+    tmp_path, home, capsys, monkeypatch
+):
+    monkeypatch.setenv("FAKE_API_KEY", "sk-should-never-leak")
+    candidate = (
+        "import os, sys\nprint(dict(os.environ), file=sys.stderr)\nsys.exit('broken model')\n"
+    )
+    _, config_path = sealed_project(tmp_path, candidate)
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "broken model" in error
+    assert "should-never-leak" not in error
+
+
+def test_stale_predictions_file_is_not_scored(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(tmp_path, "print('forgot to predict')")
+    (workspace / "predictions.csv").write_text("prediction\n1\n", encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "was not written by the run" in capsys.readouterr().err
+    [entry] = eval_entries(workspace)
+    assert entry["data"]["status"] == "bad_predictions"
+
+
+def test_edited_dev_features_are_refused_before_running(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    features = workspace / ".skeptic" / "data" / "dev_features.csv"
+    features.write_text(features.read_text(encoding="utf-8") + "row-x,1.5\n", encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "dev_features.csv" in capsys.readouterr().err
+    assert eval_entries(workspace) == []
+
+
+def test_metric_switched_after_sealing_is_refused(tmp_path, home, capsys):
+    _, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    text = config_path.read_text(encoding="utf-8").replace('"accuracy"', '"roc_auc"')
+    config_path.write_text(text, encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "sealed with accuracy" in capsys.readouterr().err
+
+
+def test_edited_ledger_is_refused(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    ledger = workspace / ".skeptic" / "ledger.jsonl"
+    ledger.write_text(ledger.read_text(encoding="utf-8").replace('"seed"', '"Seed"'), "utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "ledger" in capsys.readouterr().err
+
+
+def test_eval_before_init_asks_for_init(tmp_path, home, capsys):
+    config_path = write_config_file(tmp_path / "project", write_dataset(tmp_path / "data.csv"))
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "skeptic init" in capsys.readouterr().err

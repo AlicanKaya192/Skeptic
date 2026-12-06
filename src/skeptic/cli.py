@@ -8,9 +8,13 @@ from pathlib import Path
 from skeptic import __version__
 from skeptic.config import CONFIG_FILENAME, load_config, skeptic_home
 from skeptic.errors import SkepticError
+from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
+from skeptic.runner.local import LocalRunner
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, seal
 
+SUCCESS_EXIT_CODE = 0
 USER_ERROR_EXIT_CODE = 1
+OUTPUT_TAIL_CHARS = 4000
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,14 +31,30 @@ def build_parser() -> argparse.ArgumentParser:
     init = commands.add_parser(
         "init", help="split the dataset once and lock the holdout away from the agent"
     )
-    init.add_argument(
+    _add_config_option(init)
+    init.set_defaults(handler=_init)
+
+    evaluate = commands.add_parser(
+        "eval", help="run the training command and score it on the hidden dev labels"
+    )
+    _add_config_option(evaluate)
+    evaluate.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"seed passed to the command as {{seed}} (default: {DEFAULT_SEED})",
+    )
+    evaluate.set_defaults(handler=_eval)
+    return parser
+
+
+def _add_config_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
         "--config",
         type=Path,
         default=Path(CONFIG_FILENAME),
         help=f"path to the project config (default: ./{CONFIG_FILENAME})",
     )
-    init.set_defaults(handler=_init)
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -42,16 +62,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
-        return 0
+        return SUCCESS_EXIT_CODE
     try:
-        args.handler(args)
+        return args.handler(args)
     except (SkepticError, OSError) as error:
         print(f"skeptic: error: {error}", file=sys.stderr)
         return USER_ERROR_EXIT_CODE
-    return 0
 
 
-def _init(args: argparse.Namespace) -> None:
+def _init(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     rows = seal(config, skeptic_home()).rows
     print(
@@ -59,3 +78,35 @@ def _init(args: argparse.Namespace) -> None:
         f"dev {rows['dev']} (labels hidden), holdout {rows['holdout']} (locked)."
     )
     print(f"Data for the agent: {config.workspace / SKEPTIC_DIR / DATA_DIR}")
+    return SUCCESS_EXIT_CODE
+
+
+def _eval(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    runner = LocalRunner()
+    outcome = run_dev_eval(config, skeptic_home(), runner, args.seed)
+    if outcome.status == SCORED:
+        isolation = "isolated" if runner.isolated else "not isolated"
+        print(
+            f"dev {outcome.metric} {outcome.score:.4f} "
+            f"(eval #{outcome.number}, runner: {runner.name}, {isolation})"
+        )
+        return SUCCESS_EXIT_CODE
+    print(f"skeptic: error: {_failure_reason(outcome, config.run.timeout_s)}", file=sys.stderr)
+    _print_candidate_output(outcome)
+    return USER_ERROR_EXIT_CODE
+
+
+def _failure_reason(outcome: EvalOutcome, timeout_s: float) -> str:
+    if outcome.status == "timeout":
+        return f"run stopped after the {timeout_s:g} s limit (run.timeout); nothing was scored"
+    if outcome.status == "failed":
+        return f"run failed with exit code {outcome.run.exit_code}; nothing was scored"
+    return f"{outcome.problem}; nothing was scored"
+
+
+def _print_candidate_output(outcome: EvalOutcome) -> None:
+    for name, text in (("stdout", outcome.run.stdout), ("stderr", outcome.run.stderr)):
+        if text.strip():
+            print(f"--- end of the run's {name} ---", file=sys.stderr)
+            print(text[-OUTPUT_TAIL_CHARS:].rstrip(), file=sys.stderr)

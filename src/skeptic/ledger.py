@@ -61,6 +61,10 @@ class Ledger:
         self._write_head(_Head(seq=entry["seq"], mac=entry["mac"]))
         return entry["mac"]
 
+    def entries(self) -> list[dict[str, object]]:
+        """Entries in order; trust them only after ``verify_chain`` returned True."""
+        return [json.loads(line) for line in self._read_lines()]
+
     def verify_chain(self) -> bool:
         """True when every entry is intact, linked in order and ends at the recorded head."""
         try:
