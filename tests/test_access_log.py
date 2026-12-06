@@ -8,6 +8,7 @@ import pytest
 
 from project_files import write_config_file, write_dataset
 from skeptic.cli import main
+from skeptic.runner._access import read_log
 from skeptic.runner.base import CommandSpec, Limits, SplitView
 from skeptic.runner.local import LocalRunner
 
@@ -168,6 +169,38 @@ def test_multiprocessing_workers_keep_the_run_monitored(tmp_path):
 
     assert result.stdout.strip() == "4", result.stderr
     assert result.access.monitored is True
+
+
+def write_log(tmp_path, *lines):
+    path = tmp_path / "access.log"
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    return read_log(path)
+
+
+def test_one_child_reported_by_two_events_is_still_monitored(tmp_path):
+    # Python 3.13+ on Linux: subprocess.Popen, then os.posix_spawn, for the same child.
+    access = write_log(
+        tmp_path,
+        "start\t10",
+        "exec\tsubprocess.Popen\t/usr/bin/python3\tok",
+        "exec\tos.posix_spawn\t/usr/bin/python3\tok",
+        "start\t11",
+    )
+
+    assert access.monitored is True
+
+
+def test_a_pool_worker_killed_before_python_started_is_not_held_against_the_run(tmp_path):
+    # Two workers were started; the pool shut down before the second wrote its start line.
+    access = write_log(
+        tmp_path,
+        "start\t10",
+        "exec\t_winapi.CreateProcess\tC:/Python/python.exe\tok",
+        "exec\t_winapi.CreateProcess\tC:/Python/python.exe\tok",
+        "start\t11",
+    )
+
+    assert access.monitored is True
 
 
 def test_users_own_sitecustomize_still_runs(tmp_path, monkeypatch):

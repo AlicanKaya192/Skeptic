@@ -10,9 +10,11 @@ A run is monitored only when every program it started can be trusted to record i
 The hook checks each child where it is started: it must be the same Python interpreter
 (by resolved path, not by name), without a flag that skips the hook (``-S``, ``-I``,
 ``-E``), and with an environment that still carries the hook. A shell or any other
-program would read files that nothing records. As a second check every started child
-must have written its own start line. Code that calls the operating system directly
-(ctypes, ``_winapi``) or rewrites the log is not covered: a local verdict stays "not
+program would read files that nothing records. ``_winapi.CreateProcess`` does not show
+its command line: right after a checked ``subprocess.Popen`` it is the same child; called
+on its own (multiprocessing) only its program can be checked, not its flags. Code that
+calls the operating system directly (ctypes, or ``_winapi`` with a Python program and
+hook-skipping flags) or rewrites the log is not covered: a local verdict stays "not
 isolated", and Docker is the isolated way to verify.
 """
 
@@ -26,11 +28,8 @@ STARTED = "start"
 OPENED = "open"
 EXECUTED = "exec"
 SEPARATOR = "\t"
-# On Windows subprocess.Popen also raises this lower-level event for the same child.
-CREATE_PROCESS = "_winapi.CreateProcess"
-POPEN = "subprocess.Popen"
 # Statuses the hook gives a started child that still records itself.
-TRUSTED = {"ok", "counted"}
+TRUSTED = {"ok", "paired"}
 
 HOOK_SOURCE = r"""import os
 import shlex
@@ -49,9 +48,11 @@ _STARTS = {
 }
 # Through a shell or the desktop: whatever runs there is not recorded.
 _SHELLS = ("os.system", "os.startfile")
-# Popen's lower-level twin on Windows, also used directly by multiprocessing. It reports
-# no usable arguments, so its children are only counted against their start lines.
-_COUNTED = ("_winapi.CreateProcess",)
+# Popen's lower-level twin on Windows, also called directly by multiprocessing. Its
+# command line is not reported; only the program (when given) can be checked.
+_CREATE = "_winapi.CreateProcess"
+# Popens checked but not yet followed by their CreateProcess event.
+_popens = [0]
 # Python flags that skip site (and so this hook) or ignore PYTHONPATH.
 _NO_HOOK_FLAGS = "SIE"
 
@@ -111,11 +112,23 @@ def _carries_hook(env):
     ) == _log_path and any(_real(path) == _real(_folder) for path in paths)
 
 
+def _check_created(args):
+    if _popens[0] > 0:
+        _popens[0] -= 1
+        return "", "paired"
+    program = _text(args[0]) if args else None
+    if program and _real(program) in _PYTHONS:
+        return program, "ok"
+    return program or "", "another program"
+
+
 def _check(event, args):
     if event in _SHELLS:
         return "", "shell"
-    if event in _COUNTED:
-        return "", "counted"
+    if event == _CREATE:
+        return _check_created(args)
+    if event == "subprocess.Popen" and os.name == "nt":
+        _popens[0] += 1
     program_at, argv_at, env_at = _STARTS[event]
     argv = _arguments(args[argv_at]) if len(args) > argv_at else []
     program = _program(args[program_at] if len(args) > program_at else None, argv)
@@ -141,7 +154,7 @@ if _log_path:
             path = os.fsdecode(args[0])
             if not path.endswith(_SKIPPED):
                 _write("open", os.path.abspath(path))
-        elif event in _STARTS or event in _SHELLS or event in _COUNTED:
+        elif event in _STARTS or event in _SHELLS or event == _CREATE:
             try:
                 program, status = _check(event, args)
             except Exception:
@@ -185,14 +198,16 @@ def read_log(path: Path) -> AccessLog:
     except FileNotFoundError:
         return AccessLog(monitored=False, opened=(), executed=())
     entries = [line.split(SEPARATOR) for line in lines if SEPARATOR in line]
-    starts = sum(1 for entry in entries if entry[0] == STARTED)
     executed = tuple(
         (entry[1], _field(entry, 2), _field(entry, 3))
         for entry in entries
         if entry[0] == EXECUTED and len(entry) > 1
     )
+    # Children are judged where they were started, not by counting start lines: a child
+    # killed before Python finished starting (a pool shutting down) writes none.
+    started = any(entry[0] == STARTED for entry in entries)
     return AccessLog(
-        monitored=starts > 0 and _children_recorded(starts, executed),
+        monitored=started and all(status in TRUSTED for _, _, status in executed),
         opened=tuple(dict.fromkeys(entry[1] for entry in entries if entry[0] == OPENED)),
         executed=executed,
     )
@@ -200,16 +215,6 @@ def read_log(path: Path) -> AccessLog:
 
 def _field(entry: list[str], index: int) -> str:
     return entry[index] if len(entry) > index else ""
-
-
-def _children_recorded(starts: int, executed: tuple[tuple[str, str, str], ...]) -> bool:
-    """Every started child was trusted by the hook and wrote its own start line."""
-    if any(status not in TRUSTED for _, _, status in executed):
-        return False
-    popens = sum(1 for event, _, _ in executed if event == POPEN)
-    created = sum(1 for event, _, _ in executed if event == CREATE_PROCESS)
-    others = sum(1 for event, _, _ in executed if event != CREATE_PROCESS)
-    return starts >= 1 + others + max(0, created - popens)
 
 
 def forbidden_access(access: AccessLog | None, forbidden: list[Path]) -> list[str]:

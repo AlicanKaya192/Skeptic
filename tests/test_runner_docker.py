@@ -1,6 +1,7 @@
 import socket
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -18,6 +19,7 @@ needs_engine = pytest.mark.skipif(
     not engine_ready(), reason="no Docker engine with Linux containers"
 )
 QUICK = Limits(timeout_s=120)
+REMOVAL_WAIT_S = 10
 
 
 @pytest.fixture
@@ -182,13 +184,19 @@ def test_endless_candidate_is_stopped_and_its_container_removed(workspace, data)
     result = run_in_docker(workspace, data, "while True:\n    pass\n", limits=Limits(timeout_s=5))
 
     assert result.status == "timeout"
-    running = subprocess.run(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"ancestor={image}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert running.stdout.strip() == ""
+    # The engine removes a --rm container shortly after the kill, not at once.
+    deadline = time.monotonic() + REMOVAL_WAIT_S
+    while True:
+        left = subprocess.run(
+            ["docker", "ps", "--all", "--quiet", "--filter", f"ancestor={image}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        if not left or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
+    assert left == ""
 
 
 def test_missing_engine_is_a_user_error(workspace, data, monkeypatch):
