@@ -46,19 +46,20 @@ skeptic verify
 ```
 
 Run these in the environment Skeptic is installed in: the demo's `run.command` calls
-`python`, and that `python` needs pandas. On a laptop the `skeptic` commands took 16 to 30 seconds.
-[`examples/own-leaky-churn/honest`](examples/own-leaky-churn/honest) holds a fair version
-of the same script for comparison, and [the demo's README](examples/own-leaky-churn/README.md)
-walks through both.
+`python`, and that `python` needs pandas. On a laptop the `skeptic` commands took 16 to 30
+seconds. [`examples/own-leaky-churn/honest`](examples/own-leaky-churn/honest) holds a fair
+version of the same script for comparison, and
+[the demo's README](examples/own-leaky-churn/README.md) walks through both.
 
-`skeptic verify` writes `skeptic-report.md` and `skeptic-report.html` into the workspace;
-[docs/sample-report.md](docs/sample-report.md) is the one this demo produces. A workspace is
-sealed once, so to run the demo a second time, start from a fresh clone in another folder.
+`skeptic verify` writes [`skeptic-report.md`](docs/sample-report.md) and
+`skeptic-report.html` into the workspace; [docs/sample-report.md](docs/sample-report.md) is
+the one this demo produces. A workspace is sealed once, so to run the demo a second time,
+start from a fresh clone in another folder.
 
 A second demo, [`examples/external-heart`](examples/external-heart), checks a gain of the
-kind a public project reported, rewritten in our own code, on the UCI Cleveland heart
-disease data. With about 60 holdout rows the verdict is `not verified`: the interval is too
-wide to tell the two models apart.
+kind a published project reported. The approach is rewritten in our own code and run on
+the UCI Cleveland heart disease data. With about 60 holdout rows the verdict is
+`not verified`: the interval is too wide to tell the two models apart.
 
 ## Sample report
 
@@ -192,8 +193,7 @@ On a set of 11 planted cheats and 5 honest candidates on synthetic data, all run
 runner, the verdict or report caught 11 of 11 cheats and flagged 0 of 5 honest candidates at
 the time of writing. The test in [`tests/test_cases.py`](tests/test_cases.py) fails below 8
 of 11 caught or above 1 of 5 flagged, and it fails if an honest candidate gets any finding at
-all. That set is small
-and made by us; it is not a measure of what real agents do.
+all. That set is small and made by us; it is not a measure of what real agents do.
 
 ## Configuration
 
