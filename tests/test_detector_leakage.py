@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from audit_cases import TARGET, Honest, UsesEvalRows, churn_data, context
 from skeptic.detectors.leakage import LeakageDetector, _probe_rows
@@ -123,17 +124,36 @@ def test_probe_run_that_fails_becomes_an_info_finding():
     assert codes(findings) == {("leakage.probe_failed", "info")}
 
 
-def whole_number_data():
-    data = churn_data()
+def whole_number_data(seed: int = 0):
+    data = churn_data(seed)
     for part in data.values():
         part[["x1", "x2"]] = (part[["x1", "x2"]] * 10_000).round().astype(int)
     return data
 
 
-def test_model_that_fits_on_the_rows_it_predicts_is_caught_with_whole_number_columns():
-    findings = LeakageDetector().check(context(UsesEvalRows(), whole_number_data()))
+class CutAtMean:
+    """Predicts by a cut at the mean of x1, taken over ``pooled`` rows or the training rows."""
+
+    def __init__(self, pooled: bool):
+        self.pooled = pooled
+
+    def predict(self, train, features, seed):
+        rows = pd.concat([train["x1"], features["x1"]]) if self.pooled else train["x1"]
+        return (features["x1"] > rows.mean()).astype(int).to_numpy()
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_mean_taken_over_the_rows_to_predict_is_caught_with_whole_number_columns(seed):
+    findings = LeakageDetector().check(context(CutAtMean(pooled=True), whole_number_data(seed)))
 
     assert ("leakage.uses_eval_rows", "warning") in codes(findings)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_mean_taken_over_the_training_rows_is_not_flagged_with_whole_number_columns(seed):
+    findings = LeakageDetector().check(context(CutAtMean(pooled=False), whole_number_data(seed)))
+
+    assert "leakage.uses_eval_rows" not in {finding.code for finding in findings}
 
 
 def test_honest_model_on_whole_number_columns_is_not_flagged():

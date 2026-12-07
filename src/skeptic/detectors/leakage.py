@@ -138,26 +138,38 @@ def _uses_eval_rows(context: AuditContext) -> list[Finding]:
 def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
     """Copies of the rows that move any statistic fitted on the rows to predict.
 
-    Every other decimal column is pushed far away, which widens its spread; the rest are
-    set to their mean, which narrows it. Changing all columns alike would keep ratios such
-    as relative feature scales, and with them the predictions.
-
-    Whole-number columns are often category codes, and unseen codes would only crash a run,
-    so they only ever get a value they already hold: every other column its largest, which
-    moves a pooled mean and median and widens its spread; the rest their median, which
-    narrows it. Giving the rest their smallest value instead would widen both alike and
-    keep the ratio of their scales. The limits: a pooled minimum or maximum never moves,
-    and neither does the pooled median of a column set to its median.
+    Decimal columns are moved far away or collapsed; whole-number columns, which are often
+    category codes, only get values they already hold. Limits: the whole-number probe moves
+    a pooled mean or median but catches a scaler (mean and spread together) only weakly, and
+    it cannot move a pooled minimum or maximum, since every value it writes already exists.
     """
     probe = features.copy()
+    _probe_decimal(probe)
+    _probe_whole(probe)
+    return probe
+
+
+def _probe_decimal(probe: pd.DataFrame) -> None:
+    """Push every other decimal column far away, which widens its spread, and set the rest
+    to their mean, which narrows it. Changing all columns alike would keep ratios such as
+    relative feature scales, and with them the predictions.
+    """
     for index, name in enumerate(probe.select_dtypes("float").columns):
         column = probe[name]
         probe[name] = column * PROBE_SCALE + PROBE_SHIFT if index % 2 == 0 else column.mean()
+
+
+def _probe_whole(probe: pd.DataFrame) -> None:
+    """Give every other whole-number column its largest value, which moves a pooled mean and
+    median and widens its spread, and the rest their median, which narrows it (and leaves
+    their own pooled median where it was). Giving the rest their smallest value instead
+    would widen both alike and keep the ratio of their scales. Unseen codes would only crash
+    a run, so no value is invented.
+    """
     for index, name in enumerate(probe.select_dtypes("integer").columns):
         present = np.sort(probe[name].dropna().to_numpy())
         if len(present):
             probe[name] = present[-1] if index % 2 == 0 else present[(len(present) - 1) // 2]
-    return probe
 
 
 def holdout_duplicate_rows(context: AuditContext) -> list[Finding]:
