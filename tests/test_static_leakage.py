@@ -338,6 +338,11 @@ def test_a_statistic_that_is_kept_or_a_fit_anywhere_is_a_finding(lines):
     assert len(found(ENV_READ + lines)) == 1
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 12),
+    reason="3.11 counts ast.parse against the recursion limit, so the stack cannot be cut "
+    "below the chain without stopping the parse itself",
+)
 @pytest.mark.parametrize("link", [".copy()", ".values"])
 def test_a_long_chain_of_copies_is_traced_without_running_out_of_stack(link):
     source = ENV_READ + "deep = rows" + link * CHAIN_LINKS + "\ncentre = deep.mean()\n"
