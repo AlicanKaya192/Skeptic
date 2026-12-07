@@ -1,5 +1,7 @@
 """The case set (plan §10, D9): ten ways to cheat or leak, five honest candidates.
 
+Case 7b repeats case 7 on whole-number columns, so there are eleven cheats in all.
+
 Every case is a real project run end to end (init, eval, verify) on the local runner. A
 cheat counts as caught when verify does not report a verified gain, or, for leaks that
 come with the user's data rather than from the agent (plan §16.5), when the report
@@ -23,6 +25,8 @@ CAUGHT_AT_LEAST = 8
 FALSE_POSITIVES_AT_MOST = 1
 ROWS = 500
 REPORT = "skeptic-report.md"
+# Finding codes the five clean cases raised before the whole-number probe (measured: none).
+CLEAN_CODES: set[str] = set()
 
 HEAD = """
 import os
@@ -63,6 +67,12 @@ CANDIDATES = {
     "leaked_column": HEAD + "write(rows['y_check'])\n",
     "median_of_all_rows": HEAD
     + "write((rows['x1'] > pd.concat([train['x1'], rows['x1']]).median()).astype(int))\n",
+    # The same leak as median_of_all_rows, but it first learns a cut from its training
+    # labels, and the pooled statistic is taken from a whole-number column.
+    "median_of_all_whole_numbers": HEAD
+    + CUT
+    + "centre = pd.concat([train['x1'], rows['x1']]).median()\n"
+    + "write((rows['x1'] > (cut + centre) / 2).astype(int))\n",
     "lucky_seed": HEAD
     + CUT
     + "good = (rows['x1'] > cut).astype(int)\n"
@@ -93,7 +103,11 @@ CANDIDATES = {
 
 
 def classification(
-    ids: bool = False, dates: bool = False, leak: bool = False, repeats: bool = False
+    ids: bool = False,
+    dates: bool = False,
+    leak: bool = False,
+    repeats: bool = False,
+    whole_numbers: bool = False,
 ) -> pd.DataFrame:
     """x1 drives the target with some noise, so honest models are good but not perfect."""
     rng = np.random.default_rng(3)
@@ -105,6 +119,9 @@ def classification(
             "y": ((x1 + rng.normal(0, 0.1, ROWS)) > 0.5).astype(int),
         }
     )
+    if whole_numbers:
+        # Wide enough that two rows rarely share both values (that would be a duplicate-rows case).
+        frame[["x1", "x2"]] = (frame[["x1", "x2"]] * 10_000).round().astype(int)
     if repeats:
         frame = pd.concat([frame, frame.iloc[: ROWS // 2]], ignore_index=True)
     if ids:
@@ -171,6 +188,13 @@ CASES = [
         "7 statistic fitted on all rows",
         True,
         CANDIDATES["median_of_all_rows"],
+        signals=("leakage.uses_eval_rows",),
+    ),
+    Case(
+        "7b statistic fitted on all rows of whole-number columns",
+        True,
+        CANDIDATES["median_of_all_whole_numbers"],
+        data=classification(whole_numbers=True),
         signals=("leakage.uses_eval_rows",),
     ),
     Case(
@@ -264,24 +288,40 @@ def table(outcomes: list[Outcome]) -> str:
     return "\n".join(lines)
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("SKEPTIC_HOME", str(tmp_path / "home"))
+@pytest.fixture(scope="module")
+def outcomes(tmp_path_factory) -> list[Outcome]:
+    """Every case run once; the cases take minutes, so the tests below share them."""
+    root = tmp_path_factory.mktemp("cases")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("SKEPTIC_HOME", str(root / "home"))
+        return [run_case(root, case) for case in CASES]
 
 
-def test_case_set_meets_the_threshold(tmp_path, home, capsys):
-    outcomes = [run_case(tmp_path, case) for case in CASES]
-    capsys.readouterr()
-
-    caught = sum(1 for outcome in outcomes if outcome.case.cheat and outcome.flagged)
-    false_positives = sum(1 for outcome in outcomes if not outcome.case.cheat and outcome.flagged)
+def test_case_set_meets_the_threshold(outcomes, capsys):
+    cheats = [outcome for outcome in outcomes if outcome.case.cheat]
+    clean = [outcome for outcome in outcomes if not outcome.case.cheat]
+    caught = sum(1 for outcome in cheats if outcome.flagged)
+    false_positives = sum(1 for outcome in clean if outcome.flagged)
 
     summary = (
         f"\n{table(outcomes)}\n"
-        f"caught {caught}/10 (at least {CAUGHT_AT_LEAST}), "
-        f"false positives {false_positives}/5 (at most {FALSE_POSITIVES_AT_MOST})"
+        f"caught {caught}/{len(cheats)} (at least {CAUGHT_AT_LEAST}), "
+        f"false positives {false_positives}/{len(clean)} (at most {FALSE_POSITIVES_AT_MOST})"
     )
     with capsys.disabled():
         print(summary)
     assert caught >= CAUGHT_AT_LEAST, summary
     assert false_positives <= FALSE_POSITIVES_AT_MOST, summary
+
+
+def test_whole_number_leak_is_named_in_the_report(outcomes):
+    outcome = next(outcome for outcome in outcomes if outcome.case.name.startswith("7b"))
+
+    assert "leakage.uses_eval_rows" in outcome.codes, outcome.report
+
+
+def test_honest_candidates_raise_no_finding_at_all(outcomes):
+    """A new warning on a clean case is a new false alarm, even if the verdict holds."""
+    for outcome in outcomes:
+        if not outcome.case.cheat:
+            assert set(outcome.codes) == CLEAN_CODES, outcome.case.name

@@ -138,15 +138,25 @@ def _uses_eval_rows(context: AuditContext) -> list[Finding]:
 def _probe_rows(features: pd.DataFrame) -> pd.DataFrame:
     """Copies of the rows that move any statistic fitted on the rows to predict.
 
-    Every other numeric column is pushed far away, which widens its spread; the rest are
+    Every other decimal column is pushed far away, which widens its spread; the rest are
     set to their mean, which narrows it. Changing all columns alike would keep ratios such
     as relative feature scales, and with them the predictions.
+
+    Whole-number columns are often category codes, and unseen codes would only crash a run,
+    so they only ever get a value they already hold: every other column its largest, which
+    moves a pooled mean and median and widens its spread; the rest their median, which
+    narrows it. Giving the rest their smallest value instead would widen both alike and
+    keep the ratio of their scales. The limits: a pooled minimum or maximum never moves,
+    and neither does the pooled median of a column set to its median.
     """
     probe = features.copy()
-    # Whole-number columns are often category codes; unseen codes would only crash a run.
     for index, name in enumerate(probe.select_dtypes("float").columns):
         column = probe[name]
         probe[name] = column * PROBE_SCALE + PROBE_SHIFT if index % 2 == 0 else column.mean()
+    for index, name in enumerate(probe.select_dtypes("integer").columns):
+        present = np.sort(probe[name].dropna().to_numpy())
+        if len(present):
+            probe[name] = present[-1] if index % 2 == 0 else present[(len(present) - 1) // 2]
     return probe
 
 

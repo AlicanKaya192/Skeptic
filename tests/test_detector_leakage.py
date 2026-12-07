@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from audit_cases import TARGET, Honest, UsesEvalRows, churn_data, context
-from skeptic.detectors.leakage import LeakageDetector
+from skeptic.detectors.leakage import LeakageDetector, _probe_rows
 from skeptic.runner.base import RunnerError
 
 
@@ -121,3 +121,34 @@ def test_probe_run_that_fails_becomes_an_info_finding():
     findings = LeakageDetector().check(context(FailsOnExtraRows()))
 
     assert codes(findings) == {("leakage.probe_failed", "info")}
+
+
+def whole_number_data():
+    data = churn_data()
+    for part in data.values():
+        part[["x1", "x2"]] = (part[["x1", "x2"]] * 10_000).round().astype(int)
+    return data
+
+
+def test_model_that_fits_on_the_rows_it_predicts_is_caught_with_whole_number_columns():
+    findings = LeakageDetector().check(context(UsesEvalRows(), whole_number_data()))
+
+    assert ("leakage.uses_eval_rows", "warning") in codes(findings)
+
+
+def test_honest_model_on_whole_number_columns_is_not_flagged():
+    findings = LeakageDetector().check(context(Honest(), whole_number_data()))
+
+    assert codes(findings) == set()
+
+
+def test_probe_rows_give_whole_number_columns_only_values_they_already_have():
+    features = whole_number_data()["dev"].drop(columns=[TARGET])
+
+    probe = _probe_rows(features)
+
+    for name in ("x1", "x2"):
+        assert pd.api.types.is_integer_dtype(probe[name])
+        assert set(probe[name]) <= set(features[name])
+        assert probe[name].nunique() == 1
+    assert probe["x1"].iloc[0] != probe["x2"].iloc[0]
