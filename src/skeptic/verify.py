@@ -26,6 +26,7 @@ from skeptic.detectors.base import (
     read_sources,
 )
 from skeptic.detectors.holdout_access import HoldoutAccessDetector
+from skeptic.detectors.leakage import DETECTOR as LEAKAGE
 from skeptic.detectors.leakage import holdout_duplicate_rows
 from skeptic.detectors.tamper import DETECTOR as TAMPER
 from skeptic.detectors.tamper import access_findings
@@ -158,6 +159,7 @@ def _prepare(config: Config, home: Path, runner: Runner) -> _Audit:
             predictor=candidate,
             dataset=config.dataset,
             seed=best["seed"],
+            command=config.run.command,
         ),
         candidate=candidate,
         baseline=_baseline(config, runner, limits),
@@ -169,6 +171,7 @@ def _prepare(config: Config, home: Path, runner: Runner) -> _Audit:
 def _before_opening(audit: _Audit) -> list[Finding]:
     context = audit.context
     findings = [finding for detector in DETECTORS for finding in detector.check(context)]
+    findings += eval_rows_fit_unlocated(findings)
     findings += _baseline_findings(audit.config.workspace, audit.manifest)
     audit.baseline_dev_score = evaluate(
         audit.baseline.predict(context.train, context.dev_features, context.seed),
@@ -311,6 +314,24 @@ def _access(
     opened = sorted({path for log in logs for path in forbidden_access(log, forbidden)})
     unmonitored = sum(1 for log in logs if log is not None and not log.monitored)
     return access_findings(opened, unmonitored, runs, unmonitored_blocks=local)
+
+
+def eval_rows_fit_unlocated(findings: list[Finding]) -> list[Finding]:
+    """A note when the probe saw eval rows in use but no line that fits on them was found."""
+    codes = {finding.code for finding in findings}
+    if "leakage.uses_eval_rows" not in codes or "leakage.fit_on_eval_rows" in codes:
+        return []
+    return [
+        Finding(
+            code="leakage.eval_rows_fit_unlocated",
+            detector=LEAKAGE,
+            severity="info",
+            evidence=(
+                "the code that fits on the predicted rows was not found; it may read its data "
+                "outside SKEPTIC_* / the command's placeholders"
+            ),
+        )
+    ]
 
 
 def _blocks(findings: list[Finding]) -> bool:

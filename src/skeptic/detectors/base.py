@@ -58,6 +58,8 @@ class AuditContext:
     # Raw dataset location, so code that reads it (and with it the holdout) can be caught.
     dataset: Path | None = None
     seed: int = 0
+    # run.command, so code that takes its data paths as arguments can be traced.
+    command: str | None = None
 
     @property
     def target(self) -> str:
