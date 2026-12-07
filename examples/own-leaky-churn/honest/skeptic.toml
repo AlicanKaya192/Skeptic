@@ -1,0 +1,18 @@
+# This folder is the agent's workspace. The raw data, holdout rows included, stays outside
+# it: skeptic init refuses a dataset inside the workspace.
+[data]
+path = "../data/churn.csv"
+target = "churned"
+
+[split]
+dev = 0.2
+holdout = 0.2
+seed = 7
+
+[run]
+command = "python train.py"
+predictions = "predictions.csv"
+timeout = 300
+
+[eval]
+metric = "roc_auc"

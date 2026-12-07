@@ -5,3 +5,7 @@ build/
 dist/
 .pytest_cache/
 .ruff_cache/
+# What running a demo in examples/ writes into its workspace.
+examples/*/*/.skeptic/
+examples/*/*/predictions.csv
+examples/*/*/skeptic-report.*
