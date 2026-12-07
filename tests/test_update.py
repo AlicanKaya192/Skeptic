@@ -468,3 +468,7 @@ def test_import_does_not_touch_the_network():
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "offline"
+
+
+def test_the_test_session_never_checks_for_updates():
+    assert os.environ.get("SKEPTIC_NO_UPDATE_CHECK") == "1"

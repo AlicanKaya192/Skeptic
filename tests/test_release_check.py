@@ -174,3 +174,10 @@ def test_the_first_publish_goes_to_testpypi_and_the_second_waits_for_it():
     assert "name: pypi" in jobs["publish-pypi"]
     assert "needs: publish-pypi" in jobs["draft-release"]
     assert "--draft" in jobs["draft-release"]
+
+
+def test_nothing_is_built_before_the_tests_pass():
+    jobs = jobs_of_workflow()
+
+    assert "python -m pytest" in jobs["test"]
+    assert "needs: [check, test]" in jobs["build"]
