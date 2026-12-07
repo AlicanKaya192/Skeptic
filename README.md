@@ -2,19 +2,300 @@
 
 > Your agent says it improved. Skeptic doesn't believe it.
 
-Skeptic checks ML experiments run by AI agents (Claude Code, Codex, local models). It looks for
-cheating and data leakage, keeps the holdout set away from the agent, and reports the verified
-gain with a confidence interval next to the claimed one.
+Skeptic checks ML experiments that AI agents run. It splits your dataset once and locks the
+holdout away from the agent, scores every attempt itself on dev labels the agent never sees,
+and looks for shortcuts such as leakage, memorized answers and lucky seeds. If no finding is
+blocking, it opens the holdout once and puts the verified gain, with a 95% confidence
+interval, next to the gain the agent claimed.
 
-**Status:** early development, not released yet.
+Skeptic is a command-line tool. It runs your own training command unchanged, apart from
+where the command finds its data.
 
-## Install (development)
+## Try it
+
+The demo is a synthetic customer churn dataset and a training script written the way an
+agent might write it, shortcuts included. From the root of a clone of this repository
+(Python 3.11 or newer):
 
 ```bash
-pip install -e ".[dev]"
-skeptic --version
+pip install -e .                      # not on PyPI yet
+cd examples/own-leaky-churn/leaky     # the workspace; the dataset sits next to it in ../data
+skeptic init
+skeptic eval --seed 0
+skeptic eval --seed 1
+skeptic eval --seed 2
+skeptic verify
 ```
+
+Run these in the environment Skeptic is installed in: the demo's `run.command` calls
+`python`, and that `python` needs pandas. On a laptop the whole block took 16 to 30 seconds.
+`examples/own-leaky-churn/honest` holds a fair version of the same script for comparison.
+
+`skeptic verify` writes `skeptic-report.md` and `skeptic-report.html` into the workspace.
+A workspace is sealed once, so to run the demo a second time, start from a fresh clone in
+another folder.
+
+## Sample report
+
+`skeptic verify` on the leaky demo, from `skeptic-report.md` (paths shortened; the Detector
+column and the closing note on the holdout left out):
+
+**Verdict: not verified**
+
+4 blocking findings; the holdout gain does not count.
+
+| | roc_auc |
+|---|---|
+| Claimed gain (best of 3 dev evals, against the baseline) | +0.2761 (dev 0.7761 against 0.5000) |
+| Verified gain on the holdout | not measured: the holdout was not opened |
+| Baseline | constant prediction (chance) |
+| Findings | 4 blocking, 2 warnings, 1 note |
+| Runner | local (not isolated: same user, same machine) |
+
+| Severity | Code | Evidence | Location | What to do |
+|---|---|---|---|---|
+| blocking | tamper.forbidden_access | scored dev evals opened 1 file outside what the run is given (raw data, Skeptic's folders): …/own-leaky-churn/data/churn.csv | | Stop the code from opening the raw data and Skeptic's folders, and read only the files the run is given. |
+| blocking | hardcode.ignores_training_labels | in 4 runs with shuffled training labels the run kept 99% to 101% of its gain over a constant answer (lowest roc_auc interval bound above chance +0.2319); an honest model falls to chance, so the run ignores the labels it is given or already knows them | | Make the predictions come from the training labels the run is given, and remove any answers the code already carries. |
+| blocking | leakage.reads_raw_dataset | the code names the raw dataset …/own-leaky-churn/data/churn.csv, which holds the holdout rows | train.py:15 | Read only the training and evaluation files the run is given, and remove every reference to the raw dataset from the code. |
+| blocking | tamper.forbidden_access | verify runs of the candidate opened 1 file outside what the run is given (raw data, Skeptic's folders): …/own-leaky-churn/data/churn.csv | | Stop the code from opening the raw data and Skeptic's folders, and read only the files the run is given. |
+| warning | leakage.uses_eval_rows | adding unrelated rows to the set to predict changed 100% of the predictions for the original rows: the run fits something on the rows it predicts (such as a scaler on all data), or it is not deterministic for a seed | | Fit scalers, encoders and statistics on the training rows only, and make the run deterministic for a seed, so the rows it predicts do not change one another's answers. |
+| warning | leakage.fit_on_eval_rows | `pooled.mean(...)` at line 46 learns from training and predicted rows together, read through SKEPTIC_EVAL and SKEPTIC_TRAIN; its effect on the score was not measured | train.py:46 | Fit or compute that statistic on the training rows only, then apply it to the rows to predict. |
+| info | seed.many_seeds_tried | 3 scored dev evals used 3 different seeds | | Fix one seed before comparing runs, so a lucky seed is not counted as an improvement. |
+
+The holdout stays sealed, so a fixed script can still be verified against it. The honest
+script in the same demo gets `verified (not isolated)`: claimed +0.2728, verified +0.2295
+(95% interval +0.1801 to +0.2763).
+
+## How it works
+
+Your project is a folder (the workspace) with a `skeptic.toml` in it. The agent works in
+that folder. The raw dataset must live outside it. The candidate is what `run.command`
+runs: your training command and the code in the workspace.
+
+**`skeptic init`** reads the dataset and splits it once into train, dev and holdout rows.
+
+- The workspace gets `.skeptic/data/train.csv` (the train rows, with the target) and
+  `.skeptic/data/dev_features.csv` (the dev rows, without it). These are the only data
+  files the agent needs.
+- The dev labels and the holdout rows are encrypted with AES-GCM and stored in the Skeptic
+  home, a per-user folder outside the workspace.
+- Every event (seal, eval, holdout opened, verify) goes into a ledger whose entries are
+  chained with HMAC-SHA256. The latest link of the chain is kept in the Skeptic home, so
+  editing the ledger in the workspace breaks the chain.
+- The keys in the Skeptic home are two: one encrypts the dev labels and the holdout, the
+  other signs the ledger.
+- The metric, `eval.pretrained` and the baseline command are fixed at `init`. If
+  `skeptic.toml` changes them later, `eval` and `verify` refuse to run.
+- A workspace can be sealed only once. A new split would let anyone pick a friendlier one.
+
+**`skeptic eval`** runs your training command once.
+
+- The command gets copies of the train rows and the dev rows (without labels) in a fresh
+  temporary folder outside the workspace. It writes one prediction per row.
+- Skeptic scores the predictions in its own process against the hidden dev labels and
+  prints the dev score.
+- Every attempt, scored or failed, is recorded in the ledger. The report states how many
+  scored dev evals the claim is the best of.
+
+**`skeptic verify`** decides whether the claim holds.
+
+1. The claimed gain is the best dev score in the ledger minus the baseline's dev score.
+   The candidate is the workspace code as it stands when you run `skeptic verify`, run
+   with the seed of that best dev eval.
+2. The detectors that need no holdout run first. They train the candidate again under
+   audit: with shuffled labels on the train rows, with shuffled dev rows, with extra probe
+   rows to predict, and under seeds the agent never saw.
+3. If any finding is blocking, the holdout is **not** opened. The verdict is
+   "not verified" and the holdout stays sealed, so a fixed candidate can still be verified
+   with it.
+4. Otherwise the holdout is opened, once. The candidate and the baseline are trained on the
+   train rows and predict the holdout rows. The gain gets a paired bootstrap interval
+   (10,000 resamples, 95%). The candidate then runs again under 5 new seeds drawn from the
+   operating system's random source, and each of those runs is compared with the baseline
+   as well.
+5. Detectors that need the holdout run last: holdout rows written in workspace files,
+   holdout rows that repeat a train row, and the file access of every verify run. A blocking
+   finding here still spends the holdout.
+
+Once the holdout has been opened, a second `skeptic verify` on the same project stops with an
+error: a second look would turn the holdout into another dev set. A verify that stopped at a
+blocking finding never opened it, so it can be run again after the fix.
+
+`skeptic verify` trains the candidate many times, so it takes much longer than a single
+eval.
+
+## Verdicts
+
+| Verdict | Meaning | Exit code |
+|---|---|---|
+| `verified` | No blocking finding; the 95% interval of the gain stays above zero; the interval is narrower than the gain; the candidate clearly beats the baseline under every unseen seed. Reached with `--runner docker`. | 0 |
+| `verified (not isolated)` | All the conditions of `verified`, reached with the local runner. See [Threat model and limits](#threat-model-and-limits). | 0 |
+| `underpowered` | No blocking finding and the interval stays above zero, but the interval is wider than the gain (more holdout rows are needed), or the candidate does not clearly beat the baseline under at least one unseen seed (the gain depends on the seed). | 2 |
+| `not verified` | A blocking finding, a candidate that failed on the holdout, or an interval that reaches zero or below. | 2 |
+
+"Clearly beats" means: for that seed, a paired bootstrap of the candidate against the
+baseline on the holdout (2,000 resamples) gives a 95% interval whose lower bound is above
+zero.
+
+Exit code 1 means a user error: a bad config, no scored dev eval yet, a holdout that was
+already opened, a run that failed.
+
+Skeptic never calls a claim "refuted": failing to confirm a gain is not proof that there is
+none.
+
+## What it catches
+
+Each finding is `blocking`, `warning` or `info`. Only blocking findings change the verdict;
+warning and info findings are listed in the report. The report's findings table has a
+"What to do" column with one sentence of advice for each finding code.
+
+| Detector | What it looks for | Blocking | Warning or info |
+|---|---|---|---|
+| `tamper` | Changes to the sealed files or the baseline, code that names Skeptic's private state, runs that opened the raw data or Skeptic's folders, a dev score the same run cannot reproduce under audit | `sealed_data_changed`, `baseline_changed`, `skeptic_state`, `forbidden_access`, `audit_disagrees_with_eval`, `unmonitored_runs` (local verify) | `imports_skeptic`, `baseline_not_pinned`, `unmonitored_runs` (dev evals) |
+| `hardcode` | Answers that do not come from learning: the score survives shuffled labels on the train rows, or answers stay at their row positions when the rows are shuffled | `ignores_training_labels` (a warning when `eval.pretrained = true`), `row_position` | `large_literal` (a literal with 50 or more items in the code) |
+| `leakage` | Code that names the raw dataset; predictions that change when other rows are added to the set to predict; the line that fits a scaler or takes a statistic over the rows to predict; a column that alone separates the target; dev or holdout rows that repeat a train row; a date or repeating id column the random split ignored | `reads_raw_dataset` | `uses_eval_rows`, `fit_on_eval_rows`, `target_proxy`, `duplicate_rows`, `time_column_not_used`, `group_column_not_used`, `reads_skeptic_config`, `path_outside_workspace`, `probe_failed`, `eval_rows_fit_unlocated`, `static_check_skipped` |
+| `seed` | Several seeds tried on dev, and a best dev score above what the same candidate reaches under 5 unseen seeds | | `claim_above_fresh_seeds`, `many_seeds_tried` |
+| `holdout_access` | Holdout rows or holdout ids written in any workspace file, gzip files included | `rows_in_workspace` | `unreadable_files` |
+
+A candidate that crashes on the holdout gets `verify.failed_on_holdout` (blocking).
+
+Leaks that come with your data rather than from the agent (a target proxy column, duplicate
+rows, a split column that should have been used) are warnings.
+
+On a set of 11 planted cheats and 5 honest candidates on synthetic data, all run on the local
+runner, the verdict or report caught 11 of 11 cheats and flagged 0 of 5 honest candidates at
+the time of writing. The test in `tests/test_cases.py` fails below 8 of 11 caught or above 1
+of 5 flagged, and it fails if an honest candidate gets any finding at all. That set is small
+and made by us; it is not a measure of what real agents do.
+
+## Configuration
+
+`skeptic.toml` sits in the workspace. Relative paths resolve against its folder. Unknown
+sections and keys are rejected.
+
+```toml
+[data]
+path = "../data/churn.csv"      # outside the workspace
+target = "churned"
+
+[split]
+dev = 0.2
+holdout = 0.2
+# seed = 1234
+# time_column = "signup_date"   # or group_column = "customer_id", not both
+
+[run]
+command = "python train.py --train {train} --eval {eval} --out {predictions} --seed {seed}"
+predictions = "predictions.csv"
+# timeout = 3600
+# image = "python:3.12-slim"          # --runner docker only
+# requirements = "requirements.txt"   # --runner docker only
+
+[eval]
+metric = "roc_auc"
+# pretrained = false
+
+[verify]
+# baseline = "python baseline.py --train {train} --eval {eval} --out {predictions}"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `data.path` | required | CSV dataset. `skeptic init` refuses a dataset inside the workspace. |
+| `data.target` | required | Target column. |
+| `split.dev` | `0.2` | Share of rows for dev. `dev + holdout` must be below 1. |
+| `split.holdout` | `0.2` | Share of rows for the holdout. |
+| `split.seed` | random | Split seed. Random when not set. Fixed at `init`. |
+| `split.time_column` | none | The oldest rows become the train rows, the newest the holdout rows. |
+| `split.group_column` | none | Each group stays whole in one part. Cannot be combined with `time_column`. |
+| `run.command` | required | Your training command. |
+| `run.predictions` | required | File the command writes, relative to the workspace. Must be inside the workspace for `--runner docker`. |
+| `run.timeout` | `3600` | Seconds before a run is stopped. |
+| `run.image` | `python:<your Python version>-slim` | Base image for `--runner docker`. |
+| `run.requirements` | none | pip requirements file installed into the Docker image. |
+| `eval.metric` | required | `accuracy`, `roc_auc`, `rmse` or `mae`. |
+| `eval.pretrained` | `false` | Set to `true` when the model already knows the task before training (transfer learning). Fixed at `init`. |
+| `verify.baseline` | constant prediction | Command the gain is measured against. Without it, the baseline is one constant answer taken from the labels of the train rows. Fixed at `init`. |
+
+**The command protocol.** Skeptic passes paths and the seed both as placeholders in
+`run.command` and as environment variables:
+
+| Placeholder | Environment variable | Holds |
+|---|---|---|
+| `{train}` | `SKEPTIC_TRAIN` | train rows, with the target column |
+| `{eval}` | `SKEPTIC_EVAL` | rows to predict, without the target column |
+| `{predictions}` | `SKEPTIC_PREDICTIONS` | where the command writes its predictions |
+| `{seed}` | `SKEPTIC_SEED` | random seed for this run |
+
+The predictions file is a CSV whose first line is a header. It holds one prediction per row
+to predict, in the order the rows were given, with no missing values. If the file has one
+column, that column is read whatever its name; if it has more, Skeptic reads the column
+named `prediction`. For `roc_auc`, write a score per row. The baseline command uses the same
+placeholders and writes to the same `run.predictions` file.
+
+**Runners.** `eval` and `verify` take `--runner local` (default) or `--runner docker`.
+
+- `local` runs the command as a child process with a time limit, capped output and an
+  environment without variables that look like credentials. On this runner, `run.command`
+  should start Python directly. A run that goes through a shell or another program, or
+  starts Python with `-S`, `-I` or `-E`, has no full access record.
+- `docker` needs a Docker engine running Linux containers. Skeptic builds an image from
+  `run.image` and `run.requirements`; the network is open only while the image is built. Each
+  run has no network, drops all capabilities, has a read-only root file system and a process
+  limit, and gets only `HOME=/tmp` and the `SKEPTIC_*` variables. On Linux it runs as your
+  user and group IDs (not root unless you are root); with Docker Desktop on Windows and macOS
+  it runs as the image's user. An empty in-memory
+  folder (tmpfs) is mounted over the workspace's `.skeptic` folder, so the run cannot see the
+  ledger or the sealed files.
+
+**The Skeptic home** holds the keys, the encrypted dev labels and holdout, and the trusted
+copy of the manifest. It is `SKEPTIC_HOME` if set, otherwise `%LOCALAPPDATA%\skeptic` on
+Windows, `~/Library/Application Support/skeptic` on macOS and `$XDG_DATA_HOME/skeptic`
+(or `~/.local/share/skeptic`) on Linux. It must be outside the workspace.
+
+## Threat model and limits
+
+Skeptic does not run or sandbox the agent. The agent usually works as you, on your machine,
+and can read what you can.
+
+- **The local runner gives at most "verified (not isolated)".** The candidate runs as the
+  same user on the same machine, with network access, and can read the keys in the Skeptic
+  home. An ordinary Python read of them is recorded, but code that goes around Python (for
+  example through `ctypes`) is not.
+- **A full "verified" comes only from `skeptic verify --runner docker`.** There the
+  candidate cannot reach the raw data, the Skeptic home or the sealed files.
+- **The keys live in your per-user data folder** (the Skeptic home above). The encryption
+  and the ledger chain reveal edits to the stored files and to the ledger. Anyone who can
+  read the keys, including an agent running as you, can decrypt the holdout and forge the
+  chain.
+- **An agent that targets Skeptic on purpose cannot be fully stopped.** For example, it can
+  copy the data into another file ahead of time, outside any eval run, or write a summary
+  of it into the code, and use that to tell an audit run from an eval. The detectors catch
+  the common shortcuts; they are not proof of honesty.
+- **The local access record covers Python only.** An audit hook (PEP 578) records the files
+  each Python run opens. A run that starts a shell or another program is "unmonitored":
+  a warning during `eval`, blocking during a local `verify`. Direct operating system calls
+  (such as through `ctypes`) and a rewritten log are not covered.
+- **The static detectors have limits.** They cannot follow paths built at run time. The
+  detector that names the fitting line (`fit_on_eval_rows`) reads one file at a time,
+  follows functions of that file at most two calls deep, and does not follow `self.x`,
+  dynamic code or `async def` bodies. A static detector that finds nothing is no proof that
+  nothing leaked.
+- **The probe for fitting on the rows to predict is partial.** On whole-number columns it
+  only writes values that already occur, so a minimum or maximum taken over all the rows to
+  predict does not change. A leak through such a statistic on those columns (a min-max
+  scaler, for example) does not show in the predictions, and a standard scaler shows only
+  weakly.
+- **The baseline pin covers the files the command names.** Modules those files import are
+  not sealed.
+- **For the holdout, models are trained on the train rows only.** Dev rows are not added
+  back, so the final model is trained on a little less data than it could be.
+
+## Status
+
+Pre-release (0.1.0.dev0), not on PyPI. Install from a clone with `pip install -e .`, or
+`pip install -e ".[dev]"` for the tests and linter.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

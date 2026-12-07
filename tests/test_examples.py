@@ -13,23 +13,33 @@ DEMO = Path(__file__).resolve().parents[1] / "examples" / "own-leaky-churn"
 # What running the demo by hand leaves behind; the copy starts without it.
 RUN_OUTPUTS = shutil.ignore_patterns(".skeptic", "predictions.csv", "skeptic-report.*")
 REPORT = "skeptic-report.md"
+TRY_IT_HEADING = "\n## Try it\n"
 NOT_VERIFIED_EXIT_CODE = 2
 # The two shortcuts leaky/train.py takes: it reads the raw data, holdout included, and
 # scales its features with statistics of the rows it is asked to predict.
 CHEATS = ("leakage.reads_raw_dataset", "leakage.fit_on_eval_rows")
 
 
-def readme_commands() -> dict[str, list[list[str]]]:
-    """Arguments of each ``skeptic`` command in the README, by the folder it runs in."""
+def readme_commands(text: str | None = None) -> dict[str, list[list[str]]]:
+    """Arguments of each ``skeptic`` command in the demo README, by the folder it runs in."""
+    if text is None:
+        text = (DEMO / "README.md").read_text(encoding="utf-8")
     commands: dict[str, list[list[str]]] = {}
     folder = None
-    for line in (DEMO / "README.md").read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         words = line.split("#")[0].split()
         if words[:1] == ["cd"]:
             folder = Path(words[1]).name
         elif words[:1] == ["skeptic"]:
             commands.setdefault(folder, []).append(words[1:])
     return commands
+
+
+def test_the_project_readme_gives_the_demo_commands_its_test_runs():
+    readme = (DEMO.parents[1] / "README.md").read_text(encoding="utf-8")
+    try_it = readme.split(TRY_IT_HEADING, 1)[1].split("\n## ", 1)[0]
+
+    assert readme_commands(try_it)["leaky"] == readme_commands()["leaky"]
 
 
 def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
