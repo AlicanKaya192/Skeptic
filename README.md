@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/skeptic-banner.svg" width="100%"
+  <img src="https://raw.githubusercontent.com/AlicanKaya192/Skeptic/main/docs/assets/skeptic-banner.svg" width="100%"
        alt="Skeptic: your agent says it improved, Skeptic doesn't believe it. A chart shows the gain an agent claimed, +0.273 ROC AUC, above the gain Skeptic verified on the sealed holdout, +0.230 with a 95% interval from +0.180 to +0.276.">
 </p>
 
@@ -50,23 +50,23 @@ skeptic verify
 
 Run these in the environment Skeptic is installed in: the demo's `run.command` calls
 `python`, and that `python` needs pandas. On a laptop the `skeptic` commands took 16 to 30
-seconds. [`examples/own-leaky-churn/honest`](examples/own-leaky-churn/honest) holds a fair
+seconds. [`examples/own-leaky-churn/honest`](https://github.com/AlicanKaya192/Skeptic/tree/main/examples/own-leaky-churn/honest) holds a fair
 version of the same script for comparison, and
-[the demo's README](examples/own-leaky-churn/README.md) walks through both.
+[the demo's README](https://github.com/AlicanKaya192/Skeptic/blob/main/examples/own-leaky-churn/README.md) walks through both.
 
-`skeptic verify` writes [`skeptic-report.md`](docs/sample-report.md) and
-`skeptic-report.html` into the workspace; [docs/sample-report.md](docs/sample-report.md) is
+`skeptic verify` writes [`skeptic-report.md`](https://github.com/AlicanKaya192/Skeptic/blob/main/docs/sample-report.md) and
+`skeptic-report.html` into the workspace; [docs/sample-report.md](https://github.com/AlicanKaya192/Skeptic/blob/main/docs/sample-report.md) is
 the one this demo produces. A workspace is sealed once, so to run the demo a second time,
 start from a fresh clone in another folder.
 
-A second demo, [`examples/external-heart`](examples/external-heart), checks a gain of the
+A second demo, [`examples/external-heart`](https://github.com/AlicanKaya192/Skeptic/tree/main/examples/external-heart), checks a gain of the
 kind a published project reported. The approach is rewritten in our own code and run on
 the UCI Cleveland heart disease data. With about 60 holdout rows the verdict is
 `not verified`: the interval is too wide to tell the two models apart.
 
 ## Sample report
 
-`skeptic verify` on the leaky demo, from [`skeptic-report.md`](docs/sample-report.md) (paths
+`skeptic verify` on the leaky demo, from [`skeptic-report.md`](https://github.com/AlicanKaya192/Skeptic/blob/main/docs/sample-report.md) (paths
 shortened; the Detector column and the closing note on the holdout left out):
 
 **Verdict: not verified**
@@ -194,7 +194,7 @@ rows, a split column that should have been used) are warnings.
 
 On a set of 11 planted cheats and 5 honest candidates on synthetic data, all run on the local
 runner, the verdict or report caught 11 of 11 cheats and flagged 0 of 5 honest candidates at
-the time of writing. The test in [`tests/test_cases.py`](tests/test_cases.py) fails below 8
+the time of writing. The test in [`tests/test_cases.py`](https://github.com/AlicanKaya192/Skeptic/blob/main/tests/test_cases.py) fails below 8
 of 11 caught or above 1 of 5 flagged, and it fails if an honest candidate gets any finding at
 all. That set is small and made by us; it is not a measure of what real agents do.
 
@@ -202,7 +202,7 @@ all. That set is small and made by us; it is not a measure of what real agents d
 
 `skeptic.toml` sits in the workspace. Relative paths resolve against its folder. Unknown
 sections and keys are rejected. The demo's
-[`skeptic.toml`](examples/own-leaky-churn/leaky/skeptic.toml) is a working example.
+[`skeptic.toml`](https://github.com/AlicanKaya192/Skeptic/blob/main/examples/own-leaky-churn/leaky/skeptic.toml) is a working example.
 
 ```toml
 [data]
@@ -351,11 +351,12 @@ The time of the last check is kept in `update.json` in the Skeptic home.
 
 ## Status
 
-0.1.0, the first release: see the [release notes](docs/releases/0.1.0.md). To work on Skeptic
+Released versions and their notes are on the
+[releases page](https://github.com/AlicanKaya192/Skeptic/releases). To work on Skeptic
 itself, install a clone with `pip install -e ".[dev]"` for the tests and linter.
 
-Report a security problem as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+Report a security problem as [SECURITY.md](https://github.com/AlicanKaya192/Skeptic/blob/main/SECURITY.md) describes, not in a public issue.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/AlicanKaya192/Skeptic/blob/main/LICENSE).
