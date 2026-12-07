@@ -1,0 +1,24 @@
+# This folder is the workspace. The data, holdout rows included, stays outside it:
+# skeptic init refuses a dataset inside the workspace.
+[data]
+path = "../data/heart.csv"
+target = "target"
+
+# The holdout is 20%, as in the external project's test split. Dev only ranks the evals
+# and feeds the checks that run before the holdout opens, so it is kept smaller.
+[split]
+dev = 0.15
+holdout = 0.2
+seed = 42
+
+[run]
+command = "python train.py"
+predictions = "predictions.csv"
+timeout = 300
+
+[eval]
+metric = "roc_auc"
+
+# The gain is measured against a plain logistic regression, as in the external table.
+[verify]
+baseline = "python baseline.py"
