@@ -7,6 +7,11 @@ the line where ``.fit(...)``, ``.fit_transform(...)`` or a statistic across rows
 predict, or over training and predicted rows put together. Its effect on the score is not
 measured, so the finding is a warning.
 
+A statistic whose value is thrown away (a statement of its own, such as
+``rows['x'].mean()``) or only shown (an argument of ``print``, ``display`` or a logging
+call such as ``logger.info``, f-strings included) reaches no prediction and is not a
+finding. A fit always is, since it changes the object it is called on.
+
 Rows are traced from where the code reads them:
 
 - the environment: ``os.environ[...]``, ``os.environ.get(...)``, ``os.getenv(...)`` of
@@ -69,6 +74,11 @@ COMBINERS = frozenset({"concat", "concatenate", "vstack"})
 KEEPING_METHODS = frozenset({"to_numpy", "drop", "copy", "fillna", "astype"})
 KEEPING_ATTRIBUTES = frozenset({"values", "loc", "iloc", "T"})
 ACROSS_ROWS = (None, 0, "index", "rows")
+# A statistic only passed to these is shown, not used for a prediction.
+OUTPUT_FUNCTIONS = frozenset({"print", "display", "pprint"})
+LOGGING_METHODS = frozenset(
+    {"debug", "info", "warning", "warn", "error", "critical", "exception", "log"}
+)
 MAX_HELPER_DEPTH = 2
 # Stands for code the evidence does not quote, so candidate text never reaches the report.
 UNSHOWN = "(...)"
@@ -221,8 +231,9 @@ class _FileTracer:
             if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 continue
             headers, blocks = _parts(statement)
+            unused = _unused_values(statement, headers)
             for header in headers:
-                self._check_calls(header, scope, depth)
+                self._check_calls(header, scope, depth, unused)
             if isinstance(statement, ast.Return):
                 returned |= self._origin(statement.value, scope, depth)
             self._bind(statement, scope, depth)
@@ -230,12 +241,14 @@ class _FileTracer:
                 returned |= self._block(block, scope, depth)
         return returned
 
-    def _check_calls(self, node: ast.AST, scope: _Scope, depth: int) -> None:
+    def _check_calls(self, node: ast.AST, scope: _Scope, depth: int, unused: set[ast.Call]) -> None:
+        """Checks every call in ``node``; a statistic in ``unused`` reaches no prediction."""
         scope = _without_comprehension_names(node, scope)
         for call in ast.walk(node):
             if not isinstance(call, ast.Call):
                 continue
-            self._learned(call, self._fitted_rows(call, scope, depth), scope)
+            if call not in unused or _is_fit(call):
+                self._learned(call, self._fitted_rows(call, scope, depth), scope)
             if self._is_helper_call(call):
                 self._call_helper(call, scope, depth)
 
@@ -380,6 +393,42 @@ class _FileTracer:
             if keyword.arg in bound:
                 bound[keyword.arg] = self._origin(keyword.value, scope, depth)
         return bound
+
+
+def _unused_values(statement: ast.stmt, headers: list[ast.AST]) -> set[ast.Call]:
+    """Calls whose value is thrown away or only shown, so a statistic there changes nothing."""
+    unused = set(_receivers(statement.value)) if isinstance(statement, ast.Expr) else set()
+    for header in headers:
+        for node in ast.walk(header):
+            if isinstance(node, ast.Call) and _is_output(node.func):
+                shown = [*node.args, *(keyword.value for keyword in node.keywords)]
+                unused.update(
+                    inner
+                    for item in shown
+                    for inner in ast.walk(item)
+                    if isinstance(inner, ast.Call)
+                )
+    return unused
+
+
+def _receivers(node: ast.expr) -> Iterator[ast.Call]:
+    """The calls a thrown-away chain such as ``rows.mean().round(2)`` is built on."""
+    while isinstance(node, ast.Call | ast.Attribute | ast.Subscript):
+        if isinstance(node, ast.Call):
+            yield node
+            node = node.func
+        node = node.value if isinstance(node, ast.Attribute | ast.Subscript) else None
+
+
+def _is_output(func: ast.expr) -> bool:
+    """``print(...)``, ``display(...)`` or a logging call such as ``logger.info(...)``."""
+    if isinstance(func, ast.Name):
+        return func.id in OUTPUT_FUNCTIONS
+    return isinstance(func, ast.Attribute) and func.attr in LOGGING_METHODS
+
+
+def _is_fit(call: ast.Call) -> bool:
+    return isinstance(call.func, ast.Attribute) and call.func.attr in FITS
 
 
 def _without_comprehension_names(node: ast.AST, scope: _Scope) -> _Scope:

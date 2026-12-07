@@ -290,6 +290,36 @@ def test_rows_reached_through_a_loop_variable_are_a_known_limit():
     assert "``for frame in [rows]: fit(frame)`` is not found" in static_leakage.__doc__
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "print(rows['x'].mean())",
+        "print(f\"{rows['x'].mean():.2f}\")",
+        "logging.info('mean %s', rows.mean())",
+        "logger.debug(rows.median())",
+        "display(rows.describe(), rows.max())",
+        "rows['x'].mean()",
+        "rows.mean().round(2)",
+    ],
+)
+def test_a_statistic_only_shown_or_thrown_away_is_not_a_finding(line):
+    assert found(ENV_READ + line + "\n") == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "centre = rows['x'].mean()\nprint(centre)\n",
+        "LabelEncoder().fit(pd.concat([train['c'], rows['c']]))\n",
+        "print(StandardScaler().fit(rows))\n",
+        "rows.fillna(rows.median(), inplace=True)\n",
+        "rows['x'].clip(upper=pd.concat([train, rows])['x'].max())\n",
+    ],
+)
+def test_a_statistic_that_is_kept_or_a_fit_anywhere_is_a_finding(lines):
+    assert len(found(ENV_READ + lines)) == 1
+
+
 @pytest.mark.parametrize("link", [".copy()", ".values"])
 def test_a_long_chain_of_copies_is_traced_without_running_out_of_stack(link):
     source = ENV_READ + "deep = rows" + link * 2000 + "\ncentre = deep.mean()\n"
