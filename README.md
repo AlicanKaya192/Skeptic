@@ -64,7 +64,8 @@ column and the closing note on the holdout left out):
 
 The holdout stays sealed, so a fixed script can still be verified against it. The honest
 script in the same demo gets `verified (not isolated)`: claimed +0.2728, verified +0.2295
-(95% interval +0.1801 to +0.2763).
+(95% interval +0.1801 to +0.2763). The unseen seeds are drawn afresh on every verify, so
+another run of the leaky demo can also list `seed.claim_above_fresh_seeds`.
 
 ## How it works
 
