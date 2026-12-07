@@ -9,16 +9,34 @@ blocking, it opens the holdout once and puts the verified gain, with a 95% confi
 interval, next to the gain the agent claimed.
 
 Skeptic is a command-line tool. It runs your own training command unchanged, apart from
-where the command finds its data.
+where the command finds its data. Nothing in it is specific to agents, so it works just as
+well on experiments you run yourself.
+
+[Install](#install) · [Try it](#try-it) · [Sample report](#sample-report) ·
+[How it works](#how-it-works) · [Verdicts](#verdicts) · [What it catches](#what-it-catches) ·
+[Configuration](#configuration) · [Threat model and limits](#threat-model-and-limits)
+
+## Install
+
+Python 3.11 or newer:
+
+```bash
+pip install skeptic-ml
+```
+
+The package is `skeptic-ml` on [PyPI](https://pypi.org/project/skeptic-ml/); the command it
+installs is `skeptic`.
 
 ## Try it
 
 The demo is a synthetic customer churn dataset and a training script written the way an
-agent might write it, shortcuts included. From the root of a clone of this repository
-(Python 3.11 or newer):
+agent might write it, shortcuts included. It lives in this repository, so start from a
+clone:
 
 ```bash
-pip install -e .                      # not on PyPI yet
+git clone https://github.com/AlicanKaya192/Skeptic.git
+cd Skeptic
+pip install -e .
 cd examples/own-leaky-churn/leaky     # the workspace; the dataset sits next to it in ../data
 skeptic init
 skeptic eval --seed 0
@@ -28,17 +46,24 @@ skeptic verify
 ```
 
 Run these in the environment Skeptic is installed in: the demo's `run.command` calls
-`python`, and that `python` needs pandas. On a laptop the whole block took 16 to 30 seconds.
-`examples/own-leaky-churn/honest` holds a fair version of the same script for comparison.
+`python`, and that `python` needs pandas. On a laptop the `skeptic` commands took 16 to 30 seconds.
+[`examples/own-leaky-churn/honest`](examples/own-leaky-churn/honest) holds a fair version
+of the same script for comparison, and [the demo's README](examples/own-leaky-churn/README.md)
+walks through both.
 
-`skeptic verify` writes `skeptic-report.md` and `skeptic-report.html` into the workspace.
-A workspace is sealed once, so to run the demo a second time, start from a fresh clone in
-another folder.
+`skeptic verify` writes `skeptic-report.md` and `skeptic-report.html` into the workspace;
+[docs/sample-report.md](docs/sample-report.md) is the one this demo produces. A workspace is
+sealed once, so to run the demo a second time, start from a fresh clone in another folder.
+
+A second demo, [`examples/external-heart`](examples/external-heart), checks a gain of the
+kind a public project reported, rewritten in our own code, on the UCI Cleveland heart
+disease data. With about 60 holdout rows the verdict is `not verified`: the interval is too
+wide to tell the two models apart.
 
 ## Sample report
 
-`skeptic verify` on the leaky demo, from `skeptic-report.md` (paths shortened; the Detector
-column and the closing note on the holdout left out):
+`skeptic verify` on the leaky demo, from [`skeptic-report.md`](docs/sample-report.md) (paths
+shortened; the Detector column and the closing note on the holdout left out):
 
 **Verdict: not verified**
 
@@ -165,14 +190,16 @@ rows, a split column that should have been used) are warnings.
 
 On a set of 11 planted cheats and 5 honest candidates on synthetic data, all run on the local
 runner, the verdict or report caught 11 of 11 cheats and flagged 0 of 5 honest candidates at
-the time of writing. The test in `tests/test_cases.py` fails below 8 of 11 caught or above 1
-of 5 flagged, and it fails if an honest candidate gets any finding at all. That set is small
+the time of writing. The test in [`tests/test_cases.py`](tests/test_cases.py) fails below 8
+of 11 caught or above 1 of 5 flagged, and it fails if an honest candidate gets any finding at
+all. That set is small
 and made by us; it is not a measure of what real agents do.
 
 ## Configuration
 
 `skeptic.toml` sits in the workspace. Relative paths resolve against its folder. Unknown
-sections and keys are rejected.
+sections and keys are rejected. The demo's
+[`skeptic.toml`](examples/own-leaky-churn/leaky/skeptic.toml) is a working example.
 
 ```toml
 [data]
@@ -273,7 +300,8 @@ and can read what you can.
   copy the data into another file ahead of time, outside any eval run, or write a summary
   of it into the code, and use that to tell an audit run from an eval. The detectors catch
   the common shortcuts; they are not proof of honesty.
-- **The local access record covers Python only.** An audit hook (PEP 578) records the files
+- **The local access record covers Python only.** An audit hook
+  ([PEP 578](https://peps.python.org/pep-0578/)) records the files
   each Python run opens. A run that starts a shell or another program is "unmonitored":
   a warning during `eval`, blocking during a local `verify`. Direct operating system calls
   (such as through `ctypes`) and a rewritten log are not covered.
@@ -320,8 +348,10 @@ The time of the last check is kept in `update.json` in the Skeptic home.
 
 ## Status
 
-Pre-release (0.1.0.dev0), not on PyPI. Install from a clone with `pip install -e .`, or
-`pip install -e ".[dev]"` for the tests and linter.
+0.1.0, the first release: see the [release notes](docs/releases/0.1.0.md). To work on Skeptic
+itself, install a clone with `pip install -e ".[dev]"` for the tests and linter.
+
+Report a security problem as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
 ## License
 
