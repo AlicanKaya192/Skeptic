@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from skeptic import __version__
+from skeptic._text import counted
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
@@ -149,7 +150,8 @@ def _verify(args: argparse.Namespace) -> int:
 
 
 def _gain_line(verdict: Verdict) -> str:
-    claimed = f"claimed {verdict.claimed_gain:+.4f} (best of {verdict.dev_evals} dev evals)"
+    evals = counted(verdict.dev_evals, "dev eval")
+    claimed = f"claimed {verdict.claimed_gain:+.4f} (best of {evals})"
     interval = verdict.interval
     if interval is None:
         return f"{claimed}; holdout not opened"

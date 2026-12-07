@@ -8,7 +8,7 @@ from audit_cases import Honest, churn_data, context, manifest
 from skeptic.detectors import DETECTORS
 from skeptic.detectors.holdout_access import HoldoutAccessDetector
 from skeptic.detectors.seed import SeedDetector
-from skeptic.detectors.tamper import TamperDetector
+from skeptic.detectors.tamper import TamperDetector, access_findings
 
 
 def codes(findings):
@@ -288,6 +288,8 @@ def test_eval_that_opened_forbidden_files_is_blocking(tmp_path):
     )
 
     assert ("tamper.forbidden_access", "blocking") in codes(findings)
+    [finding] = [finding for finding in findings if finding.code == "tamper.forbidden_access"]
+    assert "opened 1 file outside" in finding.evidence
 
 
 def test_unmonitored_eval_is_a_warning(tmp_path):
@@ -301,3 +303,10 @@ def test_unmonitored_eval_is_a_warning(tmp_path):
     )
 
     assert codes(findings) == {("tamper.unmonitored_runs", "warning")}
+
+
+def test_one_unrecorded_run_reads_as_english():
+    [finding] = access_findings([], 1, "scored dev evals")
+
+    assert "1 scored dev evals ran" not in finding.evidence
+    assert "1 ran without a full access record" in finding.evidence

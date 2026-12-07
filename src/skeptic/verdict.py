@@ -7,6 +7,7 @@ failing to confirm a gain is not proof that there is none.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from skeptic._text import counted
 from skeptic.detectors.base import Finding
 from skeptic.stats.bootstrap import GainInterval
 
@@ -62,8 +63,8 @@ def judge(
     """
     blocking = sum(1 for finding in findings if finding.severity == "blocking")
     if blocking:
-        plural = "" if blocking == 1 else "s"
-        return NOT_VERIFIED, f"{blocking} blocking finding{plural}; the holdout gain does not count"
+        found = counted(blocking, "blocking finding")
+        return NOT_VERIFIED, f"{found}; the holdout gain does not count"
     if interval is None:
         return NOT_VERIFIED, "the candidate was not scored on the holdout"
     if interval.low <= 0:

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from skeptic._text import counted
 from skeptic.detectors.base import AuditContext, Finding, identifies_rows, workspace_files
 
 DETECTOR = "holdout_access"
@@ -46,7 +47,7 @@ class HoldoutAccessDetector:
                         code="holdout_access.rows_in_workspace",
                         detector=DETECTOR,
                         severity="blocking",
-                        evidence=f"{max(found, id_hits)} holdout rows are written in this file",
+                        evidence=f"this file holds {counted(max(found, id_hits), 'holdout row')}",
                         location=path.relative_to(context.workspace).as_posix(),
                     )
                 )
@@ -56,7 +57,10 @@ class HoldoutAccessDetector:
                     code="holdout_access.unreadable_files",
                     detector=DETECTOR,
                     severity="info",
-                    evidence=f"{len(unreadable)} files could not be read: {', '.join(unreadable)}",
+                    evidence=(
+                        f"could not read {counted(len(unreadable), 'file')}: "
+                        f"{', '.join(unreadable)}"
+                    ),
                 )
             )
         return findings

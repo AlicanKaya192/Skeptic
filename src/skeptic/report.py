@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from string import Template
 
+from skeptic._text import counted
 from skeptic.detectors.base import Finding
 from skeptic.detectors.fixes import FIXES
 from skeptic.verdict import Verdict
@@ -115,7 +116,8 @@ def _summary(verdict: Verdict) -> list[tuple[str, str]]:
     isolation = "isolated" if verdict.isolated else "not isolated: same user, same machine"
     return [
         (
-            f"Claimed gain (best of {verdict.dev_evals} dev evals, against the baseline)",
+            f"Claimed gain (best of {counted(verdict.dev_evals, 'dev eval')}, "
+            "against the baseline)",
             f"{verdict.claimed_gain:+.4f} (dev {verdict.best_dev_score:.4f} "
             f"against {verdict.baseline_dev_score:.4f})",
         ),
@@ -123,7 +125,8 @@ def _summary(verdict: Verdict) -> list[tuple[str, str]]:
         ("Baseline", verdict.baseline),
         (
             "Findings",
-            f"{counts['blocking']} blocking, {counts['warning']} warnings, {counts['info']} notes",
+            f"{counts['blocking']} blocking, {counted(counts['warning'], 'warning')}, "
+            f"{counted(counts['info'], 'note')}",
         ),
         ("Runner", f"{verdict.runner} ({isolation})"),
     ]

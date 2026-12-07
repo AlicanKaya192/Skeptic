@@ -3,6 +3,7 @@
 import ast
 import hashlib
 
+from skeptic._text import counted
 from skeptic.detectors.base import AuditContext, Finding, python_trees, string_literals
 from skeptic.metrics import METRICS
 from skeptic.vault import (
@@ -70,14 +71,14 @@ def access_findings(
                 detector=DETECTOR,
                 severity="blocking",
                 evidence=(
-                    f"{runs} opened {len(opened)} files outside what the run is "
+                    f"{runs} opened {counted(len(opened), 'file')} outside what the run is "
                     f"given (raw data, Skeptic's folders): {', '.join(opened[:3])}"
                 ),
             )
         )
     if unmonitored:
         evidence = (
-            f"{unmonitored} {runs} ran without a full access record (a shell or another "
+            f"{runs}: {unmonitored} ran without a full access record (a shell or another "
             "program was started, or Python without site); their file access is unknown"
         )
         if unmonitored_blocks:

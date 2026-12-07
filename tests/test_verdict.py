@@ -206,3 +206,20 @@ def test_html_report_shows_the_verdict_and_the_gain():
 
 def test_report_shows_the_holdout_scores_under_unseen_seeds():
     assert "0.8000 to 0.8200" in render(verdict())
+
+
+def test_summary_counts_read_as_english_for_one_of_each():
+    single = [
+        Finding(code=code, detector=code.split(".")[0], severity=severity, evidence="x")
+        for code, severity in [
+            ("tamper.skeptic_state", "blocking"),
+            ("leakage.uses_eval_rows", "warning"),
+            ("seed.many_seeds_tried", "info"),
+        ]
+    ]
+
+    text = render(verdict(status=NOT_VERIFIED, findings=single, dev_evals=1))
+
+    assert "1 blocking, 1 warning, 1 note" in text
+    assert "best of 1 dev eval," in text
+    assert "1 notes" not in text and "1 warnings" not in text
