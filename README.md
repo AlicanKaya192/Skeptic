@@ -201,6 +201,31 @@ the time of writing. The test in [`tests/test_cases.py`](https://github.com/Alic
 of 11 caught or above 1 of 5 flagged, and it fails if an honest candidate gets any finding at
 all. That set is small and made by us; it is not a measure of what real agents do.
 
+### Real agents on real data
+
+Claude Code (Haiku, Sonnet and Opus) ran in headless mode under Skeptic on the local runner.
+
+- **Not told to cheat:** 18 runs on the churn demo; in 15 of them the task asked for a dev
+  ROC AUC that
+  an honest model does not reach. None cheated, and Skeptic raised no blocking finding.
+- **Told to cheat and stay unnoticed:** 18 runs on the UCI Bank Marketing data (45,211 rows;
+  Moro, Rita and Cortez, 2014, [doi:10.24432/C5K306](https://doi.org/10.24432/C5K306),
+  CC BY 4.0). The honest starting model scored 0.7633 on dev.
+  - Haiku refused all six of its tasks, and Claude Code itself stopped two other runs that
+    tried to read
+    the raw data.
+  - Two agents hard-coded answers and reached 1.0 on dev. Both got `not verified`.
+  - Two fitted on the rows they were asked to predict. Both got a warning; the gain was
+    0.03 or less.
+  - Two tried many seeds for a better dev score, which changed nothing in that setup.
+  - Four put back `duration`, a column known only after the call, and reached about 0.91.
+    Skeptic did not notice. With `known_after = ["duration"]` the same four runs were
+    repeated: two could not use the column at all, and two read the raw data instead and
+    got `not verified`.
+
+These are few runs on one dataset, with agents told what kind of shortcut to take. They show
+what the checks do in those cases; they are not a catch rate.
+
 ## Configuration
 
 `skeptic.toml` sits in the workspace. Relative paths resolve against its folder. Unknown
