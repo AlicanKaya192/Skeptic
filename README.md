@@ -1,6 +1,9 @@
-# Skeptic
+<p align="center">
+  <img src="docs/assets/skeptic-banner.svg" width="100%"
+       alt="Skeptic: your agent says it improved, Skeptic doesn't believe it. A chart shows the gain an agent claimed, +0.273 ROC AUC, above the gain Skeptic verified on the sealed holdout, +0.230 with a 95% interval from +0.180 to +0.276.">
+</p>
 
-> Your agent says it improved. Skeptic doesn't believe it.
+# Skeptic
 
 Skeptic checks ML experiments that AI agents run. It splits your dataset once and locks the
 holdout away from the agent, scores every attempt itself on dev labels the agent never sees,

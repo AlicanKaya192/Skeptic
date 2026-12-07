@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
+  <title id="t">Skeptic</title>
+  <desc id="d">The gain an agent claimed, +0.273 ROC AUC, drawn above the gain Skeptic verified on a sealed holdout, +0.230 with a 95% interval from +0.180 to +0.276.</desc>
+  <rect width="1280" height="400" rx="20" fill="#11161D"/>
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <text x="72" y="178" fill="#ECE8E1" font-size="76" font-weight="700" letter-spacing="-1.5">Skeptic</text>
+    <text x="74" y="236" fill="#9AA3AE" font-size="26">Your agent says it improved.</text>
+    <text x="74" y="272" fill="#ECE8E1" font-size="26">Skeptic doesn't believe it.</text>
+
+    <!-- chart: gain 0..0.30 mapped to x 720..1200 -->
+    <g stroke="#263040" stroke-width="1">
+      <line x1="880" y1="110" x2="880" y2="316"/>
+      <line x1="1040" y1="110" x2="1040" y2="316"/>
+      <line x1="1200" y1="110" x2="1200" y2="316"/>
+    </g>
+    <line x1="720" y1="104" x2="720" y2="316" stroke="#5B6573" stroke-width="2"/>
+    <line x1="720" y1="316" x2="1200" y2="316" stroke="#5B6573" stroke-width="2"/>
+    <g fill="#7D8794" font-size="15" text-anchor="middle">
+      <text x="720" y="340">0</text>
+      <text x="880" y="340">+0.10</text>
+      <text x="1040" y="340">+0.20</text>
+      <text x="1200" y="340">+0.30</text>
+    </g>
+    <text x="1200" y="368" fill="#7D8794" font-size="14" text-anchor="end">gain in ROC AUC over the baseline</text>
+
+    <text x="736" y="140" fill="#E2A75A" font-size="17">claimed by the agent  +0.273</text>
+    <line x1="720" y1="164" x2="1147" y2="164" stroke="#E2A75A" stroke-width="3" stroke-dasharray="8 7"/>
+    <circle cx="1156.5" cy="164" r="9" fill="#11161D" stroke="#E2A75A" stroke-width="3"/>
+
+    <text x="736" y="232" fill="#5FC3A0" font-size="17">verified on the sealed holdout  +0.230</text>
+    <line x1="1008.2" y1="258" x2="1162.1" y2="258" stroke="#5FC3A0" stroke-width="4" stroke-linecap="round"/>
+    <line x1="1008.2" y1="246" x2="1008.2" y2="270" stroke="#5FC3A0" stroke-width="3"/>
+    <line x1="1162.1" y1="246" x2="1162.1" y2="270" stroke="#5FC3A0" stroke-width="3"/>
+    <circle cx="1087.2" cy="258" r="9" fill="#5FC3A0"/>
+    <text x="1085" y="296" fill="#7D8794" font-size="14" text-anchor="middle">95% interval</text>
+  </g>
+</svg>
