@@ -17,7 +17,7 @@ well on experiments you run yourself.
 
 [Install](#install) · [Try it](#try-it) · [Sample report](#sample-report) ·
 [How it works](#how-it-works) · [Verdicts](#verdicts) · [What it catches](#what-it-catches) ·
-[Configuration](#configuration) · [Threat model and limits](#threat-model-and-limits)
+[Configuration](#configuration) · [Agents](#agents) · [Threat model and limits](#threat-model-and-limits)
 
 ## Install
 
@@ -317,8 +317,8 @@ skeptic loop --agent 'python ../run_agent.py $prompt_file' --iterations 3
 
 ## Threat model and limits
 
-Skeptic does not run or sandbox the agent. The agent usually works as you, on your machine,
-and can read what you can.
+Skeptic does not sandbox the agent, even when `skeptic loop` starts it. The agent usually
+works as you, on your machine, and can read what you can.
 
 - **The local runner gives at most "verified (not isolated)".** The candidate runs as the
   same user on the same machine, with network access, and can read the keys in the Skeptic
