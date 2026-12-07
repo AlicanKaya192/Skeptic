@@ -1,6 +1,9 @@
+import html
+
 import pytest
 
 from skeptic.detectors.base import Finding
+from skeptic.detectors.fixes import FIXES
 from skeptic.report import render
 from skeptic.stats.bootstrap import GainInterval
 from skeptic.verdict import NOT_VERIFIED, UNDERPOWERED, VERIFIED, Verdict, judge
@@ -112,7 +115,57 @@ def test_report_keeps_a_pipe_in_evidence_inside_its_table_cell():
 
     row = next(line for line in render(verdict(findings=[odd])).splitlines() if "leakage.x" in line)
 
-    assert row.count("|") - row.count("\\|") == 6
+    assert row.count("|") - row.count("\\|") == 7
+
+
+def finding_row(text, code):
+    return next(line for line in text.splitlines() if code in line and line.startswith("| "))
+
+
+def test_findings_table_ends_with_a_what_to_do_column_and_keeps_code_third():
+    text = render(verdict(findings=[BLOCKING]))
+
+    header = next(line for line in text.splitlines() if line.startswith("| Severity"))
+    assert header == "| Severity | Detector | Code | Evidence | Location | What to do |"
+    assert finding_row(text, BLOCKING.code).split(" | ")[2] == BLOCKING.code
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_report_shows_the_advice_for_a_known_code(fmt):
+    leak = Finding("leakage.reads_raw_dataset", "leakage", "blocking", "reads data", "m.py:3")
+
+    text = render(verdict(findings=[leak], opened=False), fmt)
+
+    assert html.escape(FIXES[leak.code]) in text
+
+
+def test_report_leaves_what_to_do_empty_when_there_is_no_advice():
+    unmonitored = Finding("tamper.unmonitored_runs", "tamper", "warning", "2 runs unrecorded")
+
+    row = finding_row(render(verdict(findings=[unmonitored])), unmonitored.code)
+
+    assert unmonitored.code not in FIXES
+    assert row.endswith("|  |  |")
+
+
+def test_advice_is_escaped_like_the_rest_of_the_row(monkeypatch):
+    monkeypatch.setitem(FIXES, "leakage.x", "use <b>one</b> | or two")
+    odd = Finding("leakage.x", "leakage", "warning", "evidence")
+
+    row = finding_row(render(verdict(findings=[odd])), "leakage.x")
+    page = render(verdict(findings=[odd]), "html")
+
+    assert row.count("|") - row.count("\\|") == 7
+    assert "<b>" not in page
+    assert "use &lt;b&gt;one&lt;/b&gt; | or two" in page
+
+
+def test_hiding_private_folders_leaves_the_advice_as_written(tmp_path):
+    leak = Finding("leakage.reads_raw_dataset", "leakage", "blocking", "reads data")
+
+    text = render(verdict(findings=[leak], opened=False), paths={tmp_path: "~"})
+
+    assert FIXES[leak.code] in text
 
 
 def test_unknown_report_format_is_refused():

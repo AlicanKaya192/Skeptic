@@ -12,13 +12,14 @@ from pathlib import Path
 from string import Template
 
 from skeptic.detectors.base import Finding
+from skeptic.detectors.fixes import FIXES
 from skeptic.verdict import Verdict
 
 MARKDOWN = "markdown"
 HTML = "html"
 FORMATS = (MARKDOWN, HTML)
 SEVERITY_ORDER = {"blocking": 0, "warning": 1, "info": 2}
-FINDING_COLUMNS = ("Severity", "Detector", "Code", "Evidence", "Location")
+FINDING_COLUMNS = ("Severity", "Detector", "Code", "Evidence", "Location", "What to do")
 
 _MARKDOWN = Template("""\
 # Skeptic report
@@ -167,7 +168,14 @@ def _holdout_text(verdict: Verdict) -> str:
 
 def _ordered(findings: tuple[Finding, ...]) -> list[list[str]]:
     return [
-        [finding.severity, finding.detector, finding.code, finding.evidence, finding.location or ""]
+        [
+            finding.severity,
+            finding.detector,
+            finding.code,
+            finding.evidence,
+            finding.location or "",
+            FIXES.get(finding.code, ""),
+        ]
         for finding in sorted(findings, key=lambda finding: SEVERITY_ORDER[finding.severity])
     ]
 
