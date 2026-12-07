@@ -103,6 +103,11 @@ def check_sealed_settings(config: Config, manifest: VaultManifest) -> None:
             f"verify.baseline is {_describe(config.baseline)} but the project was sealed with "
             f"{_describe(manifest.baseline)}; it is fixed at seal"
         )
+    if set(config.known_after) != set(manifest.known_after):
+        raise ConfigError(
+            f"data.known_after is {sorted(config.known_after)} but the project was sealed with "
+            f"{sorted(manifest.known_after)}; it is fixed at seal"
+        )
 
 
 def _describe(baseline: str | None) -> str:

@@ -33,6 +33,10 @@ PROXY_LIMIT = 0.99
 # after the outcome; honest columns in the demo data stay below 0.77.
 STATUS_PROXY_LIMIT = 0.85
 STATUS_VALUES = 20
+# skeptic init names at most this many columns at least this strong, so the user can check
+# whether any of them is recorded after the outcome.
+HINT_STRENGTH = 0.70
+HINT_COLUMNS = 3
 PROBE_SCALE = 1000.0
 PROBE_SHIFT = 100.0
 TIME_PARSE_SHARE = 0.9
@@ -213,34 +217,55 @@ def _duplicate_rows(
     return findings
 
 
+def strongest_columns(train: pd.DataFrame, target: str) -> list[tuple[str, float]]:
+    """The columns that alone predict the target best on the training rows, strongest first.
+
+    For the hint ``skeptic init`` prints; it is not a finding.
+    """
+    labels = train[target]
+    strengths = [
+        (name, _column_strength(train[name], labels)) for name in train.columns.drop(target)
+    ]
+    strong = [
+        (name, strength)
+        for name, strength in strengths
+        if strength is not None and strength >= HINT_STRENGTH
+    ]
+    return sorted(strong, key=lambda item: item[1], reverse=True)[:HINT_COLUMNS]
+
+
+def _column_strength(column: pd.Series, labels: pd.Series) -> float | None:
+    """How well one column alone predicts the target; None for ids, constants and free text."""
+    if identifies_rows(column) or column.nunique() < 2:
+        return None
+    if pd.api.types.is_numeric_dtype(column):
+        return _strength(column.to_numpy(dtype=float), labels.to_numpy())
+    if column.nunique() <= STATUS_VALUES:
+        return _status_strength(column, labels)
+    return None
+
+
 def _target_proxies(context: AuditContext) -> list[Finding]:
     labels = context.train[context.target]
     findings = []
     for name in context.dev_features.columns:
         column = context.train[name]
-        if identifies_rows(column) or column.nunique() < 2:
+        strength = _column_strength(column, labels)
+        numeric = pd.api.types.is_numeric_dtype(column)
+        if strength is None or strength < (PROXY_LIMIT if numeric else STATUS_PROXY_LIMIT):
             continue
-        if pd.api.types.is_numeric_dtype(column):
-            strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
-            if strength is not None and strength >= PROXY_LIMIT:
-                findings.append(
-                    _proxy(
-                        name,
-                        f"alone separates the target on the training rows (strength "
-                        f"{strength:.3f}); it may be derived from the target",
-                    )
-                )
-        elif column.nunique() <= STATUS_VALUES:
-            strength = _status_strength(column, labels)
-            if strength is not None and strength >= STATUS_PROXY_LIMIT:
-                findings.append(
-                    _proxy(
-                        name,
-                        f"alone predicts the target on the training rows (strength "
-                        f"{strength:.3f}); check that it is known before the outcome, not "
-                        f"recorded after it",
-                    )
-                )
+        if numeric:
+            what = (
+                f"alone separates the target on the training rows (strength "
+                f"{strength:.3f}); it may be derived from the target"
+            )
+        else:
+            what = (
+                f"alone predicts the target on the training rows (strength "
+                f"{strength:.3f}); check that it is known before the outcome, not "
+                f"recorded after it"
+            )
+        findings.append(_proxy(name, what))
     return findings
 
 

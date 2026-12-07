@@ -19,7 +19,7 @@ DEFAULT_HOLDOUT_FRACTION = 0.2
 DEFAULT_TIMEOUT_S = 3600.0
 
 _ALLOWED_KEYS = {
-    "data": {"path", "target"},
+    "data": {"path", "target", "known_after"},
     "split": {"dev", "holdout", "seed", "time_column", "group_column"},
     "run": {"command", "predictions", "timeout", "image", "requirements"},
     "eval": {"metric", "pretrained"},
@@ -67,6 +67,8 @@ class Config:
     pretrained: bool = False
     # Command the gain is measured against; None = a constant prediction. Fixed at seal.
     baseline: str | None = None
+    # Columns recorded only after the outcome; dropped from every part at seal, fixed there.
+    known_after: tuple[str, ...] = ()
     # False turns off the daily check for a newer Skeptic on PyPI.
     update_check: bool = True
 
@@ -84,6 +86,9 @@ def load_config(path: Path) -> Config:
         group_column=reader.get("split", "group_column", str, None),
     )
     _validate_split(path, split)
+    target = reader.get("data", "target", str)
+    known_after = reader.names("data", "known_after")
+    _validate_known_after(path, known_after, target, split)
     timeout_s = reader.get("run", "timeout", float, DEFAULT_TIMEOUT_S)
     if not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ConfigError(f"{path}: run.timeout must be a positive number of seconds")
@@ -95,7 +100,7 @@ def load_config(path: Path) -> Config:
     return Config(
         workspace=workspace,
         dataset=(workspace / reader.get("data", "path", str)).resolve(),
-        target=reader.get("data", "target", str),
+        target=target,
         split=split,
         run=RunSpec(
             command=reader.get("run", "command", str),
@@ -107,6 +112,7 @@ def load_config(path: Path) -> Config:
         metric=metric,
         pretrained=reader.get("eval", "pretrained", bool, False),
         baseline=reader.get("verify", "baseline", str, None),
+        known_after=known_after,
         update_check=reader.top_level_flag(UPDATE_CHECK_KEY, True),
     )
 
@@ -153,6 +159,22 @@ def _validate_split(path: Path, split: SplitSpec) -> None:
         )
 
 
+def _validate_known_after(
+    path: Path, known_after: tuple[str, ...], target: str, split: SplitSpec
+) -> None:
+    # The split needs these columns and the score needs the target, so none can be dropped.
+    needed = {
+        split.time_column: "split.time_column",
+        split.group_column: "split.group_column",
+        target: "data.target",
+    }
+    for name in known_after:
+        if name in needed:
+            raise ConfigError(
+                f"{path}: data.known_after cannot hold '{name}', the {needed[name]} column"
+            )
+
+
 @dataclass(frozen=True)
 class _Reader:
     path: Path
@@ -188,3 +210,9 @@ class _Reader:
         if (kind is bool) != isinstance(value, bool) or not isinstance(value, accepted):
             raise ConfigError(f"{self.path}: {section}.{key} must be a {kind.__name__}")
         return kind(value)
+
+    def names(self, section: str, key: str) -> tuple[str, ...]:
+        values = self.table.get(section, {}).get(key, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise ConfigError(f"{self.path}: {section}.{key} must be a list of column names")
+        return tuple(values)

@@ -114,8 +114,8 @@ runs: your training command and the code in the workspace.
   editing the ledger in the workspace breaks the chain.
 - The keys in the Skeptic home are two: one encrypts the dev labels and the holdout, the
   other signs the ledger.
-- The metric, `eval.pretrained` and the baseline command are fixed at `init`. If
-  `skeptic.toml` changes them later, `eval` and `verify` refuse to run.
+- The metric, `eval.pretrained`, the baseline command and `data.known_after` are fixed at
+  `init`. If `skeptic.toml` changes them later, `eval` and `verify` refuse to run.
 - A workspace can be sealed only once. A new split would let anyone pick a friendlier one.
 
 **`skeptic eval`** runs your training command once.
@@ -237,6 +237,7 @@ metric = "roc_auc"
 |---|---|---|
 | `data.path` | required | CSV dataset. `skeptic init` refuses a dataset inside the workspace. |
 | `data.target` | required | Target column. |
+| `data.known_after` | `[]` | Columns recorded only after the outcome, such as a call's duration. They are left out of the train, dev and holdout rows, so no run sees them. They cannot be the target, `time_column` or `group_column`. After sealing, `skeptic init` names up to three columns that alone predict the target well, to help find them. Fixed at `init`. |
 | `split.dev` | `0.2` | Share of rows for dev. `dev + holdout` must be below 1. |
 | `split.holdout` | `0.2` | Share of rows for the holdout. |
 | `split.seed` | random | Split seed. Random when not set. Fixed at `init`. |
@@ -353,6 +354,10 @@ works as you, on your machine, and can read what you can.
   predict does not change. A leak through such a statistic on those columns (a min-max
   scaler, for example) does not show in the predictions, and a standard scaler shows only
   weakly.
+- **Skeptic cannot tell from the data when a column was recorded.** A column filled in
+  only after the outcome is a shortcut the candidate can use, and the holdout does not
+  catch it, because the column is in the holdout too. List such columns in
+  `data.known_after`.
 - **The baseline pin covers the files the command names.** Modules those files import are
   not sealed.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added

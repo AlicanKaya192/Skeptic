@@ -41,3 +41,23 @@ def write_config_file(
     path = workspace / "skeptic.toml"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+OUTCOME_AFTER = "outcome_after"
+
+
+def add_outcome_after(dataset: Path, target: str = TARGET) -> Path:
+    """A column filled in once the outcome is known; here a plain copy of the target."""
+    frame = pd.read_csv(dataset)
+    frame[OUTCOME_AFTER] = frame[target]
+    frame.to_csv(dataset, index=False)
+    return dataset
+
+
+def set_known_after(config_path: Path, names: list[str]) -> None:
+    """Write data.known_after into a skeptic.toml, replacing the one already there."""
+    lines = config_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("known_after =")]
+    at = kept.index("[data]\n") + 1
+    kept.insert(at, f"known_after = {json.dumps(names)}\n")
+    config_path.write_text("".join(kept), encoding="utf-8")

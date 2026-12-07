@@ -6,10 +6,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import pandas as pd
+
 from skeptic import __version__
 from skeptic._text import counted
 from skeptic.agents.command import CommandAgent
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
+from skeptic.detectors.leakage import strongest_columns
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
@@ -19,7 +22,7 @@ from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.update import notify, write_user_setting
-from skeptic.vault import DATA_DIR, SKEPTIC_DIR, read_manifest, seal
+from skeptic.vault import DATA_DIR, SKEPTIC_DIR, TRAIN_FILE, read_manifest, seal
 from skeptic.verdict import VERIFIED, Verdict
 from skeptic.verify import verify
 
@@ -201,7 +204,20 @@ def _init(args: argparse.Namespace) -> int:
         f"dev {rows['dev']} (labels hidden), holdout {rows['holdout']} (locked)."
     )
     print(f"Data for the agent: {config.workspace / SKEPTIC_DIR / DATA_DIR}")
+    _print_strong_columns(config)
     return SUCCESS_EXIT_CODE
+
+
+def _print_strong_columns(config: Config) -> None:
+    """A hint, not a finding: whether a column is known before the outcome is not in the data."""
+    train = pd.read_csv(config.workspace / SKEPTIC_DIR / DATA_DIR / TRAIN_FILE)
+    strong = strongest_columns(train, config.target)
+    if not strong:
+        return
+    named = ", ".join(f"{name} ({strength:.2f})" for name, strength in strong)
+    print(f"Columns that alone predict the target best: {named}.")
+    print("If any of them is recorded only after the outcome, list it in [data] known_after")
+    print("and seal a new workspace.")
 
 
 def _eval(args: argparse.Namespace) -> int:

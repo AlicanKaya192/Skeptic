@@ -5,7 +5,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from project_files import write_config_file, write_dataset
+from project_files import (
+    OUTCOME_AFTER,
+    TARGET,
+    add_outcome_after,
+    set_known_after,
+    write_config_file,
+    write_dataset,
+)
 from skeptic.cli import main
 from skeptic.runner.base import CommandSpec, Limits
 from skeptic.runner.docker import engine_ready
@@ -36,14 +43,15 @@ def home(tmp_path, monkeypatch):
     return home
 
 
-def sealed_project(tmp_path, candidate, run_extra=""):
+def sealed_project(tmp_path, candidate, run_extra="", known_after=None):
     workspace = tmp_path / "Masaüstü" / "çalışma alanı"
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
     config_path = write_config_file(
-        workspace,
-        write_dataset(tmp_path / "raw" / "data.csv"),
-        command=f'"{sys.executable}" candidate.py',
-        run_extra=run_extra,
+        workspace, dataset, command=f'"{sys.executable}" candidate.py', run_extra=run_extra
     )
+    if known_after is not None:
+        add_outcome_after(dataset)
+        set_known_after(config_path, known_after)
     (workspace / "candidate.py").write_text(candidate, encoding="utf-8")
     assert main(["init", "--config", str(config_path)]) == 0
     return workspace, config_path
@@ -266,3 +274,54 @@ def test_pretrained_is_fixed_at_seal_and_cannot_be_switched_on_later(tmp_path, h
 
     assert exit_code == 1
     assert "sealed with pretrained = false" in capsys.readouterr().err
+
+
+COLUMN_RECORDER = (
+    "import os\n"
+    "import pandas as pd\n"
+    "with open('columns.txt', 'a', encoding='utf-8') as file:\n"
+    "    for name in ('SKEPTIC_TRAIN', 'SKEPTIC_EVAL'):\n"
+    "        file.write(' '.join(pd.read_csv(os.environ[name]).columns) + '\\n')\n"
+)
+
+
+def test_the_run_never_sees_a_known_after_column(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(
+        tmp_path, COLUMN_RECORDER + PERFECT_CANDIDATE, known_after=[OUTCOME_AFTER]
+    )
+    capsys.readouterr()
+
+    assert main(["eval", "--config", str(config_path)]) == 0
+
+    seen = (workspace / "columns.txt").read_text(encoding="utf-8").splitlines()
+    assert seen == [f"id x1 {TARGET}", "id x1"]
+
+
+@pytest.mark.parametrize("changed", [[], [OUTCOME_AFTER, "x1"]])
+def test_known_after_changed_after_sealing_is_refused(tmp_path, home, capsys, changed):
+    workspace, config_path = sealed_project(
+        tmp_path, PERFECT_CANDIDATE, known_after=[OUTCOME_AFTER]
+    )
+    set_known_after(config_path, changed)
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "data.known_after" in error
+    assert "fixed at seal" in error
+    assert eval_entries(workspace) == []
+
+
+def test_a_workspace_sealed_before_known_after_existed_still_evaluates(tmp_path, home, capsys):
+    workspace, config_path = sealed_project(tmp_path, PERFECT_CANDIDATE)
+    for manifest in [workspace / ".skeptic" / "manifest.json", *home.rglob("manifest.json")]:
+        fields = json.loads(manifest.read_text(encoding="utf-8"))
+        del fields["known_after"]
+        manifest.write_text(json.dumps(fields, indent=2), encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["eval", "--config", str(config_path)])
+
+    assert exit_code == 0, capsys.readouterr().err

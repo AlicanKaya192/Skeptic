@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from project_files import write_config_file, write_dataset
+from project_files import (
+    OUTCOME_AFTER,
+    add_outcome_after,
+    set_known_after,
+    write_config_file,
+    write_dataset,
+)
 from skeptic.cli import main
 from skeptic.vault import read_manifest
 
@@ -114,3 +120,50 @@ def test_file_system_error_is_reported_without_a_traceback(tmp_path, monkeypatch
     error = capsys.readouterr().err
     assert error.startswith("skeptic: error:")
     assert "home-is-a-file" in error
+
+
+def test_init_names_a_column_that_alone_predicts_the_target(tmp_path, home, capsys):
+    dataset = add_outcome_after(write_dataset(tmp_path / "raw" / "data.csv"))
+    config_path = write_config_file(tmp_path / "project", dataset)
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    output = capsys.readouterr().out
+    assert "predict the target best: outcome_after (1.00)." in output
+    assert "[data] known_after" in output
+
+
+def test_init_names_no_column_when_none_predicts_the_target_well(tmp_path, home, capsys):
+    config_path = write_config_file(tmp_path / "project", write_dataset(tmp_path / "data.csv"))
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    assert "known_after" not in capsys.readouterr().out
+
+
+def test_init_does_not_name_a_known_after_column(tmp_path, home, capsys):
+    dataset = add_outcome_after(write_dataset(tmp_path / "raw" / "data.csv"))
+    config_path = write_config_file(tmp_path / "project", dataset)
+    set_known_after(config_path, [OUTCOME_AFTER])
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    assert OUTCOME_AFTER not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("column", "reason"), [("absent", "not a column of"), ("churned", "the data.target column")]
+)
+def test_init_refuses_a_known_after_column_it_cannot_drop(tmp_path, home, capsys, column, reason):
+    workspace = tmp_path / "project"
+    config_path = write_config_file(workspace, write_dataset(tmp_path / "raw" / "data.csv"))
+    set_known_after(config_path, [column])
+
+    exit_code = main(["init", "--config", str(config_path)])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "data.known_after" in error
+    assert reason in error
+    assert not (workspace / ".skeptic").exists()
+    assert not home.exists()

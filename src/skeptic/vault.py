@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from skeptic import __version__
 from skeptic._files import atomic_write_bytes
-from skeptic.config import Config, SplitSpec
+from skeptic.config import Config, ConfigError, SplitSpec
 from skeptic.errors import SkepticError
 from skeptic.ledger import Ledger
 from skeptic.metrics import METRICS
@@ -98,6 +98,8 @@ class VaultManifest:
     baseline: str | None = None
     # Workspace files the baseline command names, so editing them later shows.
     baseline_sha256: dict[str, str] = field(default_factory=dict)
+    # Columns dropped from train, dev and holdout; manifests sealed before this field have none.
+    known_after: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,7 @@ class _Split:
 def seal(config: Config, home: Path) -> VaultManifest:
     """Split the dataset once and lock dev labels and holdout outside the workspace."""
     _check_locations(config, home)
-    frame = _read_dataset(config.dataset, config.target)
+    frame = _drop_known_after(_read_dataset(config.dataset, config.target), config)
     _check_metric_fits_target(frame[config.target], config.metric)
     seed = config.split.seed if config.split.seed is not None else secrets.randbelow(SEED_LIMIT)
     split = _split(frame, config.split, seed)
@@ -176,6 +178,7 @@ def _write_vault(
         pretrained=config.pretrained,
         baseline=config.baseline,
         baseline_sha256=command_files(config.baseline, config.workspace),
+        known_after=list(config.known_after),
     )
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.
@@ -387,6 +390,20 @@ def _read_dataset(path: Path, target: str) -> pd.DataFrame:
     if target not in frame.columns:
         raise DatasetError(f"target column '{target}' not found in {path}")
     return frame
+
+
+def _drop_known_after(frame: pd.DataFrame, config: Config) -> pd.DataFrame:
+    """The dataset without the columns recorded after the outcome, before any part is made.
+
+    Dropped here, every file the split produces lacks them, and so does every later run.
+    The split does not read them (config refuses split columns), so the rows stay the same.
+    """
+    for name in config.known_after:
+        if name not in frame.columns:
+            raise ConfigError(
+                f"data.known_after names '{name}', which is not a column of {config.dataset}"
+            )
+    return frame.drop(columns=list(config.known_after))
 
 
 def _split(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> _Split:

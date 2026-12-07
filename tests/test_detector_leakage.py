@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from audit_cases import TARGET, Honest, UsesEvalRows, churn_data, context
-from skeptic.detectors.leakage import LeakageDetector, _probe_rows
+from skeptic.detectors.leakage import LeakageDetector, _probe_rows, strongest_columns
 from skeptic.runner.base import RunnerError
 
 
@@ -203,3 +203,32 @@ def test_probe_rows_give_whole_number_columns_only_values_they_already_have():
         assert set(probe[name]) <= set(features[name])
         assert probe[name].nunique() == 1
     assert probe["x1"].iloc[0] != probe["x2"].iloc[0]
+
+
+def test_init_hint_ranks_the_three_strongest_columns_and_skips_ids():
+    rows = np.arange(200)
+    labels = rows % 2
+
+    def turned(share):
+        # The labels with this share of the rows, half from each class, turned around.
+        return np.where((rows // 2) % 20 < share * 20, 1 - labels, labels)
+
+    train = pd.DataFrame(
+        {
+            "id": labels * 1000 + rows,
+            "weak": turned(0.4),
+            "some": turned(0.25),
+            "many": turned(0.2),
+            "most": turned(0.1),
+            "perfect": labels,
+            TARGET: labels,
+        }
+    )
+
+    strongest = strongest_columns(train, TARGET)
+
+    assert [(name, round(strength, 2)) for name, strength in strongest] == [
+        ("perfect", 1.0),
+        ("most", 0.9),
+        ("many", 0.8),
+    ]

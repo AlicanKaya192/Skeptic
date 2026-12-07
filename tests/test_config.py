@@ -164,3 +164,44 @@ def test_home_defaults_to_local_app_data_on_windows(tmp_path):
 @pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="XDG location")
 def test_home_defaults_to_xdg_data_home_on_linux(tmp_path):
     assert skeptic_home({"XDG_DATA_HOME": str(tmp_path)}) == tmp_path / "skeptic"
+
+
+def with_known_after(text: str, value: str) -> str:
+    return text.replace('target = "churned"', f'target = "churned"\nknown_after = {value}')
+
+
+def test_known_after_lists_no_column_by_default(tmp_path):
+    config = load_config(write_config(tmp_path, MINIMAL_CONFIG))
+
+    assert config.known_after == ()
+
+
+def test_known_after_names_the_columns_recorded_after_the_outcome(tmp_path):
+    text = with_known_after(MINIMAL_CONFIG, '["duration", "refund"]')
+
+    config = load_config(write_config(tmp_path, text))
+
+    assert config.known_after == ("duration", "refund")
+
+
+@pytest.mark.parametrize("value", ['"duration"', '["duration", 3]'])
+def test_known_after_must_be_a_list_of_column_names(tmp_path, value):
+    text = with_known_after(MINIMAL_CONFIG, value)
+
+    with pytest.raises(ConfigError, match=r"data\.known_after must be a list of column names"):
+        load_config(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("column", "split"),
+    [
+        ("churned", ""),
+        ("signup", 'time_column = "signup"'),
+        ("customer", 'group_column = "customer"'),
+    ],
+)
+def test_known_after_cannot_hold_the_target_or_a_split_column(tmp_path, column, split):
+    text = with_known_after(MINIMAL_CONFIG, f'["{column}"]') + f"\n[split]\n{split}\n"
+
+    with pytest.raises(ConfigError, match=rf"data\.known_after .*'{column}'"):
+        load_config(write_config(tmp_path, text))

@@ -6,8 +6,15 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from project_files import ROWS, TARGET, write_config_file, write_dataset
-from skeptic.config import load_config
+from project_files import (
+    OUTCOME_AFTER,
+    ROWS,
+    TARGET,
+    add_outcome_after,
+    write_config_file,
+    write_dataset,
+)
+from skeptic.config import ConfigError, load_config
 from skeptic.ledger import Ledger
 from skeptic.vault import (
     AlreadySealedError,
@@ -347,3 +354,25 @@ def test_roc_auc_needs_a_two_class_target(tmp_path, home):
 
 def test_seal_records_whether_the_model_may_be_pretrained(config, home):
     assert seal(dataclasses.replace(config, pretrained=True), home).pretrained is True
+
+
+def test_known_after_columns_reach_no_part_of_the_split(tmp_path, home):
+    dataset = add_outcome_after(write_dataset(tmp_path / "raw" / "data.csv"))
+    config = dataclasses.replace(
+        write_config(tmp_path / "project", dataset), known_after=(OUTCOME_AFTER,)
+    )
+
+    manifest = seal(config, home)
+
+    assert manifest.known_after == [OUTCOME_AFTER]
+    assert list(workspace_csv(config, "train.csv").columns) == ["id", "x1", TARGET]
+    assert list(workspace_csv(config, "dev_features.csv").columns) == ["id", "x1"]
+    assert list(open_once(config.workspace, home, "c1").frame.columns) == ["id", "x1", TARGET]
+
+
+def test_known_after_column_missing_from_the_dataset_seals_nothing(config, home):
+    with pytest.raises(ConfigError, match=r"data\.known_after .*'absent'"):
+        seal(dataclasses.replace(config, known_after=("absent",)), home)
+
+    assert not (config.workspace / ".skeptic").exists()
+    assert not home.exists()

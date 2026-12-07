@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from project_files import OUTCOME_AFTER, add_outcome_after, set_known_after
 from skeptic.cli import main
 from skeptic.runner.docker import engine_ready
 
@@ -60,7 +61,15 @@ def write_data(path):
     return path
 
 
-def project(tmp_path, candidate, baseline=None, baseline_source=None, evals=1, runner="local"):
+def project(
+    tmp_path,
+    candidate,
+    baseline=None,
+    baseline_source=None,
+    evals=1,
+    runner="local",
+    known_after=False,
+):
     workspace = tmp_path / "Masaüstü" / "çalışma alanı"
     workspace.mkdir(parents=True)
     data = write_data(tmp_path / "raw" / "data.csv")
@@ -80,6 +89,9 @@ def project(tmp_path, candidate, baseline=None, baseline_source=None, evals=1, r
     (workspace / "candidate.py").write_text(candidate, encoding="utf-8")
     if baseline_source:
         (workspace / "baseline.py").write_text(baseline_source, encoding="utf-8")
+    if known_after:
+        add_outcome_after(data, target=TARGET)
+        set_known_after(workspace / "skeptic.toml", [OUTCOME_AFTER])
     config = str(workspace / "skeptic.toml")
     assert main(["init", "--config", config]) == 0
     for _ in range(evals):
@@ -357,3 +369,38 @@ def test_a_claim_just_above_the_holdout_interval_is_dev_noise_not_a_finding():
     from skeptic.verify import claim_above_holdout
 
     assert claim_above_holdout(0.2850, holdout_interval(0.2293, 0.1799, 0.2769)) == []
+
+
+SEED_AND_COLUMNS = (
+    "import os\n"
+    "import pandas as pd\n"
+    "with open('columns.txt', 'a', encoding='utf-8') as file:\n"
+    "    for name in ('SKEPTIC_TRAIN', 'SKEPTIC_EVAL'):\n"
+    "        columns = ' '.join(pd.read_csv(os.environ[name]).columns)\n"
+    "        file.write(os.environ['SKEPTIC_SEED'] + ' ' + columns + '\\n')\n"
+)
+
+
+def test_no_verify_run_sees_a_known_after_column(tmp_path, home, capsys):
+    workspace, config = project(tmp_path, SEED_AND_COLUMNS + LEARNER, known_after=True)
+    capsys.readouterr()
+
+    exit_code = main(["verify", "--config", config])
+
+    assert exit_code == 0, capsys.readouterr().out
+    lines = (workspace / "columns.txt").read_text(encoding="utf-8").splitlines()
+    # Only the runs on the opened holdout use seeds other than the agent's 0.
+    assert any(not line.startswith("0 ") for line in lines)
+    assert {line.split(" ", 1)[1] for line in lines} == {f"x1 x2 {TARGET}", "x1 x2"}
+
+
+def test_known_after_dropped_after_sealing_is_refused_by_verify(tmp_path, home, capsys):
+    workspace, config = project(tmp_path, LEARNER, known_after=True)
+    set_known_after(Path(config), [])
+    capsys.readouterr()
+
+    exit_code = main(["verify", "--config", config])
+
+    assert exit_code == 1
+    assert "data.known_after" in capsys.readouterr().err
+    assert not holdout_was_opened(workspace)
