@@ -264,6 +264,32 @@ def test_a_helper_called_on_eval_rows_first_does_not_taint_a_later_call_on_train
     assert found(source) == []
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "for rows in [train]:\n    StandardScaler().fit(rows)\n",
+        "def fit_all(frames):\n"
+        "    for rows in frames:\n"
+        "        StandardScaler().fit(rows)\n"
+        "fit_all([train])\n",
+        "def fit_all(frames):\n"
+        "    return [StandardScaler().fit(rows) for rows in frames]\n"
+        "fit_all([train])\n",
+        "with open('notes.txt') as rows:\n    StandardScaler().fit(rows)\n",
+    ],
+    ids=["module loop", "function loop", "comprehension", "with as"],
+)
+def test_a_loop_comprehension_or_with_name_hides_the_outer_rows_of_that_name(lines):
+    assert found(ENV_READ + lines) == []
+
+
+def test_rows_reached_through_a_loop_variable_are_a_known_limit():
+    source = ENV_READ + "for frame in [rows]:\n    StandardScaler().fit(frame)\n"
+
+    assert found(source) == []
+    assert "``for frame in [rows]: fit(frame)`` is not found" in static_leakage.__doc__
+
+
 @pytest.mark.parametrize("link", [".copy()", ".values"])
 def test_a_long_chain_of_copies_is_traced_without_running_out_of_stack(link):
     source = ENV_READ + "deep = rows" + link * 2000 + "\ncentre = deep.mean()\n"

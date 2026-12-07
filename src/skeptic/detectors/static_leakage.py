@@ -28,9 +28,14 @@ Limits, so a silent result is no proof of honesty:
 
 - Only the same file is read. Data read in another module, methods and ``self.x``,
   ``async def`` bodies, dynamic code and paths built from pieces are not followed.
-- Functions of the same file are followed at most two calls deep.
-- Arithmetic (``rows - mean``), loop variables and positional argparse arguments do not
-  carry where rows came from; branches are read in order, as if each of them ran.
+- Functions of the same file are followed at most two calls deep. A function that is
+  never called, or called only in ways not followed (a callback, ``df.apply(f)``), is
+  read on its own: only the rows it reads itself count.
+- Names bound by ``for``, ``with ... as`` and comprehensions are taken to hold unknown
+  rows, even when an outer name is the same, so this leak:
+  ``for frame in [rows]: fit(frame)`` is not found.
+- Arithmetic (``rows - mean``) and positional argparse arguments do not carry where rows
+  came from; branches are read in order, as if each of them ran.
 - A statistic with an axis that is not a constant is taken as one within each row, and
   so is one whose first argument is not the axis, such as ``Series.mode(True)``.
 - A file nested too deeply to follow is skipped with a note.
@@ -226,6 +231,7 @@ class _FileTracer:
         return returned
 
     def _check_calls(self, node: ast.AST, scope: _Scope, depth: int) -> None:
+        scope = _without_comprehension_names(node, scope)
         for call in ast.walk(node):
             if not isinstance(call, ast.Call):
                 continue
@@ -273,6 +279,11 @@ class _FileTracer:
                 self._assign(target, statement.value, scope, depth)
         elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
             self._assign(statement.target, statement.value, scope, depth)
+        elif isinstance(statement, ast.For | ast.AsyncFor):
+            scope.names.update(dict.fromkeys(_stored_names(statement.target), UNKNOWN))
+        elif isinstance(statement, ast.With | ast.AsyncWith):
+            for item in statement.items:
+                scope.names.update(dict.fromkeys(_stored_names(item.optional_vars), UNKNOWN))
 
     def _assign(self, target: ast.expr, value: ast.expr, scope: _Scope, depth: int) -> None:
         if isinstance(target, ast.Name):
@@ -369,6 +380,29 @@ class _FileTracer:
             if keyword.arg in bound:
                 bound[keyword.arg] = self._origin(keyword.value, scope, depth)
         return bound
+
+
+def _without_comprehension_names(node: ast.AST, scope: _Scope) -> _Scope:
+    """The scope with every name a comprehension in ``node`` binds taken as unknown rows."""
+    bound = {
+        name
+        for comprehension in ast.walk(node)
+        if isinstance(comprehension, ast.comprehension)
+        for name in _stored_names(comprehension.target)
+    }
+    if not bound:
+        return scope
+    # The pending set is shared, so fits found here still wait for the function's call.
+    return _Scope({**scope.names, **dict.fromkeys(bound, UNKNOWN)}, scope.pending)
+
+
+def _stored_names(target: ast.expr | None) -> Iterator[str]:
+    """Names a ``for``, ``with ... as`` or comprehension target binds."""
+    if target is None:
+        return
+    for node in ast.walk(target):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            yield node.id
 
 
 def _filled(origin: Origin, arguments: dict[str, Origin], caller: _Scope) -> Origin:
