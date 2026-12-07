@@ -1,9 +1,10 @@
-# Demo: a published heart disease result, checked on a sealed holdout
+# Demo: a gain of the kind a published project reported, checked on a sealed holdout
 
-This demo takes a result someone else published and asks what Skeptic can say about the
-same kind of gain on the public UCI Cleveland heart disease data. The answer here is
-"not verified": about 60 holdout rows are too few to tell the two models apart. That is a
-statement about this sample size, not about the original work.
+This demo does not rerun anyone else's work. It takes the kind of gain a public project
+reported, rewrites the approach in our own code, and asks what Skeptic can say about that
+rewrite on the public UCI Cleveland heart disease data. The answer here is "not verified":
+about 60 holdout rows are too few to tell the two models apart. That is a statement about
+our rewrite at this sample size, not about the original work.
 
 ## The claim
 
