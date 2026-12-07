@@ -291,6 +291,32 @@ and can read what you can.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added
   back, so the final model is trained on a little less data than it could be.
 
+## Update check
+
+The `skeptic` command asks PyPI at most once a day whether a newer release is out. If one
+is, or if your installed version was yanked, it prints one line on stderr, such as
+`skeptic-ml 0.2.0 is out: pip install -U skeptic-ml`. The command is `pipx upgrade
+skeptic-ml` under pipx, and "update it with your package manager" when the installer is
+unknown. Before its first check, it prints one line saying that it checks and how to turn
+it off.
+
+- **What is sent:** one GET to `https://pypi.org/pypi/skeptic-ml/json` with the header
+  `User-Agent: skeptic-ml/<version>`. No body, cookies, credentials or project data.
+- **When it does not check:** `import skeptic` never checks. The command does not check
+  when the `CI` variable is set, when stdout is not a terminal, or on a development version
+  (`.dev`).
+- **Failures are silent.** The request gives up after 2 seconds. A failed check prints
+  nothing and does not change the exit code.
+- Pre-releases are not announced. Skeptic never upgrades itself.
+- **Turning it off**, any one of:
+  - `SKEPTIC_NO_UPDATE_CHECK=1` in the environment;
+  - `update_check = false` in `skeptic.toml`, above the first table (a `skeptic.toml` that
+    cannot be read also keeps the check off);
+  - `skeptic config update-check off` for your user; `on` turns it back on. It is saved in
+    `settings.json` in the Skeptic home.
+
+The time of the last check is kept in `update.json` in the Skeptic home.
+
 ## Status
 
 Pre-release (0.1.0.dev0), not on PyPI. Install from a clone with `pip install -e .`, or

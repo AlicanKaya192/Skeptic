@@ -25,6 +25,9 @@ _ALLOWED_KEYS = {
     "eval": {"metric", "pretrained"},
     "verify": {"baseline"},
 }
+# Keys above every table; TOML only puts a key there when it comes before the first table.
+UPDATE_CHECK_KEY = "update_check"
+_TOP_LEVEL_KEYS = {UPDATE_CHECK_KEY}
 _MISSING = object()
 
 
@@ -64,6 +67,8 @@ class Config:
     pretrained: bool = False
     # Command the gain is measured against; None = a constant prediction. Fixed at seal.
     baseline: str | None = None
+    # False turns off the daily check for a newer Skeptic on PyPI.
+    update_check: bool = True
 
 
 def load_config(path: Path) -> Config:
@@ -102,6 +107,7 @@ def load_config(path: Path) -> Config:
         metric=metric,
         pretrained=reader.get("eval", "pretrained", bool, False),
         baseline=reader.get("verify", "baseline", str, None),
+        update_check=reader.top_level_flag(UPDATE_CHECK_KEY, True),
     )
 
 
@@ -154,6 +160,8 @@ class _Reader:
 
     def reject_unknown_keys(self) -> None:
         for section, values in self.table.items():
+            if section in _TOP_LEVEL_KEYS:
+                continue
             if section not in _ALLOWED_KEYS:
                 raise ConfigError(f"{self.path}: unknown section [{section}]")
             if not isinstance(values, dict):
@@ -161,6 +169,12 @@ class _Reader:
             for key in values:
                 if key not in _ALLOWED_KEYS[section]:
                     raise ConfigError(f"{self.path}: unknown key {section}.{key}")
+
+    def top_level_flag(self, key: str, default: bool) -> bool:
+        value = self.table.get(key, default)
+        if not isinstance(value, bool):
+            raise ConfigError(f"{self.path}: {key} must be a bool")
+        return value
 
     def get(self, section: str, key: str, kind: type, default: object = _MISSING):
         values = self.table.get(section, {})

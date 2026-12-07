@@ -14,6 +14,7 @@ from skeptic.report import HTML, MARKDOWN, render
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
+from skeptic.update import notify, write_user_setting
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, seal
 from skeptic.verdict import VERIFIED, Verdict
 from skeptic.verify import verify
@@ -25,6 +26,7 @@ USER_ERROR_EXIT_CODE = 1
 NOT_VERIFIED_EXIT_CODE = 2
 REPORT_NAME = "skeptic-report"
 REPORTS = ((MARKDOWN, ".md"), (HTML, ".html"))
+ON, OFF = "on", "off"
 LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
 
@@ -65,6 +67,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config_option(check)
     _add_runner_option(check)
     check.set_defaults(handler=_verify)
+
+    settings = commands.add_parser("config", help="change your Skeptic settings")
+    setting = settings.add_subparsers(dest="setting", required=True)
+    update_check = setting.add_parser(
+        "update-check", help="turn the daily check for a newer version on PyPI on or off"
+    )
+    update_check.add_argument("state", choices=(ON, OFF))
+    update_check.set_defaults(handler=_set_update_check)
     return parser
 
 
@@ -90,6 +100,13 @@ def _add_runner_option(parser: argparse.ArgumentParser) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    exit_code = _run(parser, args)
+    config_path = getattr(args, "config", Path(CONFIG_FILENAME))
+    notify(__version__, skeptic_home(), _project_allows_update_check(config_path))
+    return exit_code
+
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command is None:
         parser.print_help()
         return SUCCESS_EXIT_CODE
@@ -98,6 +115,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (SkepticError, OSError) as error:
         print(f"skeptic: error: {error}", file=sys.stderr)
         return USER_ERROR_EXIT_CODE
+
+
+def _project_allows_update_check(config_path: Path) -> bool:
+    if not config_path.is_file():
+        return True
+    try:
+        return load_config(config_path).update_check
+    except Exception:
+        # A file that cannot be read may hold update_check = false, and the courtesy check
+        # must not fail a command that already ran.
+        return False
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -147,6 +175,12 @@ def _verify(args: argparse.Namespace) -> int:
     print(_gain_line(verdict))
     print(f"report: {', '.join(written)}")
     return SUCCESS_EXIT_CODE if verdict.status == VERIFIED else NOT_VERIFIED_EXIT_CODE
+
+
+def _set_update_check(args: argparse.Namespace) -> int:
+    path = write_user_setting(skeptic_home(), args.state == ON)
+    print(f"update check {args.state} (saved in {path})")
+    return SUCCESS_EXIT_CODE
 
 
 def _gain_line(verdict: Verdict) -> str:
