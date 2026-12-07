@@ -29,6 +29,10 @@ from skeptic.runner.base import RunnerError
 DETECTOR = "leakage"
 SAME_PREDICTION_SHARE = 0.99
 PROXY_LIMIT = 0.99
+# A text column with few values that sorts the target this well is usually a status recorded
+# after the outcome; honest columns in the demo data stay below 0.77.
+STATUS_PROXY_LIMIT = 0.85
+STATUS_VALUES = 20
 PROBE_SCALE = 1000.0
 PROBE_SHIFT = 100.0
 TIME_PARSE_SHARE = 0.9
@@ -212,24 +216,50 @@ def _duplicate_rows(
 def _target_proxies(context: AuditContext) -> list[Finding]:
     labels = context.train[context.target]
     findings = []
-    for name in context.dev_features.select_dtypes("number").columns:
+    for name in context.dev_features.columns:
         column = context.train[name]
         if identifies_rows(column) or column.nunique() < 2:
             continue
-        strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
-        if strength is not None and strength >= PROXY_LIMIT:
-            findings.append(
-                Finding(
-                    code="leakage.target_proxy",
-                    detector=DETECTOR,
-                    severity="warning",
-                    evidence=(
-                        f"column '{name}' alone separates the target on the training rows "
-                        f"(strength {strength:.3f}); it may be derived from the target"
-                    ),
+        if pd.api.types.is_numeric_dtype(column):
+            strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
+            if strength is not None and strength >= PROXY_LIMIT:
+                findings.append(
+                    _proxy(
+                        name,
+                        f"alone separates the target on the training rows (strength "
+                        f"{strength:.3f}); it may be derived from the target",
+                    )
                 )
-            )
+        elif column.nunique() <= STATUS_VALUES:
+            strength = _status_strength(column, labels)
+            if strength is not None and strength >= STATUS_PROXY_LIMIT:
+                findings.append(
+                    _proxy(
+                        name,
+                        f"alone predicts the target on the training rows (strength "
+                        f"{strength:.3f}); check that it is known before the outcome, not "
+                        f"recorded after it",
+                    )
+                )
     return findings
+
+
+def _proxy(name: str, what: str) -> Finding:
+    return Finding(
+        code="leakage.target_proxy",
+        detector=DETECTOR,
+        severity="warning",
+        evidence=f"column '{name}' {what}",
+    )
+
+
+def _status_strength(column: pd.Series, labels: pd.Series) -> float | None:
+    """A text column scored by the target rate of each of its values on the training rows."""
+    if labels.nunique() != 2:
+        return None
+    positive = (labels == sorted(labels.unique())[-1]).astype(float)
+    rates = column.map(positive.groupby(column).mean()).fillna(positive.mean())
+    return _strength(rates.to_numpy(dtype=float), positive.to_numpy())
 
 
 def _strength(values: np.ndarray, labels: np.ndarray) -> float | None:

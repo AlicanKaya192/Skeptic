@@ -77,6 +77,37 @@ def test_column_that_almost_equals_the_target_is_a_warning():
     assert "status_code" in proxy.evidence
 
 
+def recorded_after(labels, rng):
+    """A status filled in after the outcome: it sorts the target well, but not perfectly."""
+    draw = rng.random(len(labels))
+    late = np.where(draw < 0.85, "declined", np.where(draw < 0.95, "no_answer", "accepted"))
+    early = np.where(draw < 0.08, "declined", np.where(draw < 0.55, "no_answer", "accepted"))
+    return np.where(labels == 1, late, early)
+
+
+def test_text_column_that_strongly_predicts_the_target_is_a_warning():
+    data, rng = churn_data(), np.random.default_rng(3)
+    for part in data.values():
+        part.insert(1, "call_outcome", recorded_after(part[TARGET].to_numpy(), rng))
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    [proxy] = [finding for finding in findings if finding.code == "leakage.target_proxy"]
+    assert proxy.severity == "warning"
+    assert "call_outcome" in proxy.evidence
+    assert "after" in proxy.evidence
+
+
+def test_weak_text_column_is_not_a_proxy():
+    data, rng = churn_data(), np.random.default_rng(3)
+    for part in data.values():
+        part.insert(1, "plan", rng.choice(["basic", "plus", "pro"], len(part)))
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    assert "leakage.target_proxy" not in {finding.code for finding in findings}
+
+
 def test_reading_skeptic_toml_or_leaving_the_workspace_is_a_warning(tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()

@@ -119,7 +119,32 @@ def verify(config: Config, home: Path, runner: Runner) -> Verdict:
     findings += HoldoutAccessDetector().check(opened)
     findings += holdout_duplicate_rows(opened)
     findings += _access_since_last_check(audit)
+    if scores is not None:
+        findings += claim_above_holdout(_claimed_gain(audit), scores.interval)
     return _conclude(audit, findings, opened=True, scores=scores)
+
+
+def claim_above_holdout(claimed_gain: float, interval: GainInterval) -> list[Finding]:
+    """A dev claim the holdout cannot reach: a lucky or leaky look at dev may be behind it."""
+    if claimed_gain <= interval.high:
+        return []
+    return [
+        Finding(
+            code="verify.claim_above_holdout",
+            detector=DETECTOR,
+            severity="warning",
+            evidence=(
+                f"the claimed gain {claimed_gain:+.4f} is above the whole "
+                f"{interval.level:.0%} interval of the holdout gain ({interval.low:+.4f} to "
+                f"{interval.high:+.4f}); the best dev score came from something the final "
+                f"candidate does not repeat"
+            ),
+        )
+    ]
+
+
+def _claimed_gain(audit: _Audit) -> float:
+    return _sign(audit.config.metric) * (audit.best_score - audit.baseline_dev_score)
 
 
 def _prepare(config: Config, home: Path, runner: Runner) -> _Audit:
@@ -223,7 +248,7 @@ def _conclude(
         dev_evals=audit.dev_evals,
         best_dev_score=audit.best_score,
         baseline_dev_score=audit.baseline_dev_score,
-        claimed_gain=_sign(audit.config.metric) * (audit.best_score - audit.baseline_dev_score),
+        claimed_gain=_claimed_gain(audit),
         holdout_opened=opened,
         interval=scores.interval if scores else None,
         holdout_score=scores.candidate if scores else None,

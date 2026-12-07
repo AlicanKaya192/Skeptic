@@ -329,3 +329,25 @@ def test_a_clean_candidate_verified_in_docker_gets_the_full_verdict(tmp_path, ho
     assert exit_code == 0, output
     assert output.startswith("verified: ")
     assert "docker (isolated)" in (workspace / REPORT).read_text(encoding="utf-8")
+
+
+def holdout_interval(gain, low, high):
+    from skeptic.stats.bootstrap import GainInterval
+
+    return GainInterval("roc_auc", gain, low, high, 0.95, 10_000, 0.0)
+
+
+def test_a_claim_above_the_whole_holdout_interval_is_a_warning():
+    from skeptic.verify import claim_above_holdout
+
+    [finding] = claim_above_holdout(0.4426, holdout_interval(0.2293, 0.1799, 0.2769))
+
+    assert (finding.code, finding.severity) == ("verify.claim_above_holdout", "warning")
+    assert "+0.4426" in finding.evidence
+    assert "+0.2769" in finding.evidence
+
+
+def test_a_claim_inside_the_holdout_interval_is_not_a_finding():
+    from skeptic.verify import claim_above_holdout
+
+    assert claim_above_holdout(0.2737, holdout_interval(0.2293, 0.1799, 0.2769)) == []

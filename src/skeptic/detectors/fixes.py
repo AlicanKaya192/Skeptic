@@ -88,6 +88,10 @@ FIXES: dict[str, str] = {
         "Check how that column is made, and drop it if it is derived from the target or "
         "is not known when the prediction is needed."
     ),
+    "verify.claim_above_holdout": (
+        "Find what the best dev eval did that the final code does not, such as a column, "
+        "a seed or a setting, and claim only what the final code scores."
+    ),
     "leakage.probe_failed": (
         "Make the run accept a longer set of rows to predict, so the check for fitting on "
         "those rows can run."

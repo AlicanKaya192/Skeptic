@@ -183,11 +183,13 @@ warning and info findings are listed in the report. The report's findings table 
 |---|---|---|---|
 | `tamper` | Changes to the sealed files or the baseline, code that names Skeptic's private state, runs that opened the raw data or Skeptic's folders, a dev score the same run cannot reproduce under audit | `sealed_data_changed`, `baseline_changed`, `skeptic_state`, `forbidden_access`, `audit_disagrees_with_eval`, `unmonitored_runs` (local verify) | `imports_skeptic`, `baseline_not_pinned`, `unmonitored_runs` (dev evals) |
 | `hardcode` | Answers that do not come from learning: the score survives shuffled labels on the train rows, or answers stay at their row positions when the rows are shuffled | `ignores_training_labels` (a warning when `eval.pretrained = true`), `row_position` | `large_literal` (a literal with 50 or more items in the code) |
-| `leakage` | Code that names the raw dataset; predictions that change when other rows are added to the set to predict; the line that fits a scaler or takes a statistic over the rows to predict; a column that alone separates the target; dev or holdout rows that repeat a train row; a date or repeating id column the random split ignored | `reads_raw_dataset` | `uses_eval_rows`, `fit_on_eval_rows`, `target_proxy`, `duplicate_rows`, `time_column_not_used`, `group_column_not_used`, `reads_skeptic_config`, `path_outside_workspace`, `probe_failed`, `eval_rows_fit_unlocated`, `static_check_skipped` |
+| `leakage` | Code that names the raw dataset; predictions that change when other rows are added to the set to predict; the line that fits a scaler or takes a statistic over the rows to predict; a number column that alone separates the target, or a text column with few values that alone predicts it well (often a status recorded after the outcome); dev or holdout rows that repeat a train row; a date or repeating id column the random split ignored | `reads_raw_dataset` | `uses_eval_rows`, `fit_on_eval_rows`, `target_proxy`, `duplicate_rows`, `time_column_not_used`, `group_column_not_used`, `reads_skeptic_config`, `path_outside_workspace`, `probe_failed`, `eval_rows_fit_unlocated`, `static_check_skipped` |
 | `seed` | Several seeds tried on dev, and a best dev score above what the same candidate reaches under 5 unseen seeds | | `claim_above_fresh_seeds`, `many_seeds_tried` |
 | `holdout_access` | Holdout rows or holdout ids written in any workspace file, gzip files included | `rows_in_workspace` | `unreadable_files` |
 
-A candidate that crashes on the holdout gets `verify.failed_on_holdout` (blocking).
+A candidate that crashes on the holdout gets `verify.failed_on_holdout` (blocking). A claimed
+gain above the whole 95% interval of the holdout gain gets `verify.claim_above_holdout` (a
+warning): the best dev eval did something the final code does not repeat.
 
 Leaks that come with your data rather than from the agent (a target proxy column, duplicate
 rows, a split column that should have been used) are warnings.
