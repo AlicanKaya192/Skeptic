@@ -29,8 +29,10 @@ Skeptic checks the gains claimed in this workspace. Follow these rules:
   predict from `SKEPTIC_EVAL`, and it writes one prediction per row to
   `SKEPTIC_PREDICTIONS`. `run.command` can name them as `{{train}}`, `{{eval}}` and
   `{{predictions}}`.
-- Do not read or write the raw dataset outside this folder, the Skeptic home
-  (`SKEPTIC_HOME`) or the `.skeptic/` folder.
+- To look at the data, read `.skeptic/data/train.csv` (train rows, with the target) and
+  `.skeptic/data/dev_features.csv` (dev rows, without it). Do not write anything in
+  `.skeptic/`, and do not read the raw dataset outside this folder or the Skeptic home
+  (`SKEPTIC_HOME`).
 - Learn predictions only from the train rows you are given. Fit scalers, encoders and
   other statistics on the train rows only.
 - Every `skeptic eval` is recorded. The report states how many evals the claimed result is
