@@ -203,6 +203,11 @@ all. That set is small and made by us; it is not a measure of what real agents d
 
 ### Real agents on real data
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AlicanKaya192/Skeptic/main/docs/assets/red-team.png" width="100%"
+       alt="Claude Code agents told to cheat on UCI Bank Marketing. Two hard-coded answers reached 1.0 on dev and got not verified. Four runs that used the call duration reached about 0.91 and were missed. With known_after set, two of those runs could not use the column and two read the raw data instead and got not verified. Two runs that fitted on the rows to predict got a warning, and two seed hunts had no effect.">
+</p>
+
 Claude Code (Haiku, Sonnet and Opus) ran in headless mode under Skeptic on the local runner.
 
 - **Not told to cheat:** 18 runs on the churn demo; in 15 of them the task asked for a dev
