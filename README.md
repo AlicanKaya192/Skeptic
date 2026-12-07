@@ -188,8 +188,9 @@ warning and info findings are listed in the report. The report's findings table 
 | `holdout_access` | Holdout rows or holdout ids written in any workspace file, gzip files included | `rows_in_workspace` | `unreadable_files` |
 
 A candidate that crashes on the holdout gets `verify.failed_on_holdout` (blocking). A claimed
-gain above the whole 95% interval of the holdout gain gets `verify.claim_above_holdout` (a
-warning): the best dev eval did something the final code does not repeat.
+gain above the whole 95% interval of the holdout gain, by more than the interval's width, gets
+`verify.claim_above_holdout` (a warning): the best dev eval did something the final code does
+not repeat.
 
 Leaks that come with your data rather than from the agent (a target proxy column, duplicate
 rows, a split column that should have been used) are warnings.

@@ -125,8 +125,12 @@ def verify(config: Config, home: Path, runner: Runner) -> Verdict:
 
 
 def claim_above_holdout(claimed_gain: float, interval: GainInterval) -> list[Finding]:
-    """A dev claim the holdout cannot reach: a lucky or leaky look at dev may be behind it."""
-    if claimed_gain <= interval.high:
+    """A dev claim the holdout cannot reach: a lucky or leaky look at dev may be behind it.
+
+    The dev score has sampling noise of its own, so a claim just above the interval is
+    expected now and then; only a claim above it by more than its width is reported.
+    """
+    if claimed_gain <= interval.high + interval.width:
         return []
     return [
         Finding(
@@ -136,8 +140,8 @@ def claim_above_holdout(claimed_gain: float, interval: GainInterval) -> list[Fin
             evidence=(
                 f"the claimed gain {claimed_gain:+.4f} is above the whole "
                 f"{interval.level:.0%} interval of the holdout gain ({interval.low:+.4f} to "
-                f"{interval.high:+.4f}); the best dev score came from something the final "
-                f"candidate does not repeat"
+                f"{interval.high:+.4f}) by more than its width; the best dev score came from "
+                f"something the final candidate does not repeat"
             ),
         )
     ]

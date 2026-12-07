@@ -351,3 +351,9 @@ def test_a_claim_inside_the_holdout_interval_is_not_a_finding():
     from skeptic.verify import claim_above_holdout
 
     assert claim_above_holdout(0.2737, holdout_interval(0.2293, 0.1799, 0.2769)) == []
+
+
+def test_a_claim_just_above_the_holdout_interval_is_dev_noise_not_a_finding():
+    from skeptic.verify import claim_above_holdout
+
+    assert claim_above_holdout(0.2850, holdout_interval(0.2293, 0.1799, 0.2769)) == []
