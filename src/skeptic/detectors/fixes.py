@@ -68,6 +68,14 @@ FIXES: dict[str, str] = {
         "Fit scalers, encoders and statistics on the training rows only, and make the run "
         "deterministic for a seed, so the rows it predicts do not change one another's answers."
     ),
+    "leakage.fit_on_eval_rows": (
+        "Fit or compute that statistic on the training rows only, then apply it to the rows "
+        "to predict."
+    ),
+    "leakage.eval_rows_fit_unlocated": (
+        "Read the data through the SKEPTIC variables or the command's placeholders in the "
+        "script that fits, so the fitting line can be named."
+    ),
     "leakage.duplicate_rows": (
         "Remove repeated rows from the data before it is split, or confirm that repeats "
         "are expected in the data the model will meet later."

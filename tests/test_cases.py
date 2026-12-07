@@ -11,6 +11,7 @@ positive. The test fails when the set misses the threshold Alican approved: at l
 """
 
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 
@@ -318,6 +319,16 @@ def test_whole_number_leak_is_named_in_the_report(outcomes):
     outcome = next(outcome for outcome in outcomes if outcome.case.name.startswith("7b"))
 
     assert "leakage.uses_eval_rows" in outcome.codes, outcome.report
+
+
+@pytest.mark.parametrize("prefix", ["7 ", "7b"])
+def test_fit_on_predicted_rows_is_named_with_its_line(outcomes, prefix):
+    """ADR-008 K3: the static check points at the line the behaviour probe can only suspect."""
+    outcome = next(outcome for outcome in outcomes if outcome.case.name.startswith(prefix))
+    rows = [line for line in outcome.report.splitlines() if "leakage.fit_on_eval_rows" in line]
+
+    assert rows, outcome.report
+    assert re.search(r"\| \S+\.py:\d+ \|", rows[0]), rows[0]
 
 
 def test_honest_candidates_raise_no_finding_at_all(outcomes):
