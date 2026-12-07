@@ -76,6 +76,10 @@ FIXES: dict[str, str] = {
         "Read the data through the SKEPTIC variables or the command's placeholders in the "
         "script that fits, so the fitting line can be named."
     ),
+    "leakage.static_check_skipped": (
+        "Break the deeply nested code in that file into simpler steps, so it can be checked "
+        "for fits on the rows to predict."
+    ),
     "leakage.duplicate_rows": (
         "Remove repeated rows from the data before it is split, or confirm that repeats "
         "are expected in the data the model will meet later."

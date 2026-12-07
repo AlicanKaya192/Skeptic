@@ -20,14 +20,20 @@ and on through CSV readers (``pd.read_csv`` and the like), assignments, column s
 ``.values``, ``.to_numpy()``, ``.drop()``, ``.copy()``, ``.fillna()``, ``.astype()``.
 ``pd.concat``, ``np.concatenate`` and ``np.vstack`` of training and predicted rows mix them.
 
+Each function of the file is read once per call depth, with its parameters and the
+module-level names it uses left open; a call fills them in with what they hold at that
+call. Read on its own, a function knows only the rows it reads itself.
+
 Limits, so a silent result is no proof of honesty:
 
 - Only the same file is read. Data read in another module, methods and ``self.x``,
-  dynamic code and paths built from pieces are not followed.
+  ``async def`` bodies, dynamic code and paths built from pieces are not followed.
 - Functions of the same file are followed at most two calls deep.
 - Arithmetic (``rows - mean``), loop variables and positional argparse arguments do not
   carry where rows came from; branches are read in order, as if each of them ran.
-- A statistic with an axis that is not a constant is taken as one within each row.
+- A statistic with an axis that is not a constant is taken as one within each row, and
+  so is one whose first argument is not the axis, such as ``Series.mode(True)``.
+- A file nested too deeply to follow is skipped with a note.
 """
 
 import ast
@@ -39,6 +45,8 @@ from skeptic.detectors.leakage import DETECTOR
 from skeptic.runner.base import PLACEHOLDER, PLACEHOLDERS, RunnerError, parse_command
 
 TRAIN, EVAL = "train", "eval"
+# Open ends of a function read on its own: filled in at each call.
+PARAMETER, MODULE_NAME = "parameter", "module name"
 ENVIRONMENT_ROLES = {PLACEHOLDERS[role]: role for role in (TRAIN, EVAL)}
 FITS = frozenset({"fit", "fit_transform"})
 STATISTICS = frozenset({"mean", "median", "std", "var", "quantile", "min", "max", "mode", "sum"})
@@ -57,7 +65,8 @@ KEEPING_METHODS = frozenset({"to_numpy", "drop", "copy", "fillna", "astype"})
 KEEPING_ATTRIBUTES = frozenset({"values", "loc", "iloc", "T"})
 ACROSS_ROWS = (None, 0, "index", "rows")
 MAX_HELPER_DEPTH = 2
-MAX_SHOWN_CALL = 60
+# Stands for code the evidence does not quote, so candidate text never reaches the report.
+UNSHOWN = "(...)"
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,8 @@ class Source:
 
 Origin = frozenset[Source]
 UNKNOWN: Origin = frozenset()
+# A fit or statistic inside a function, with rows that are known only at a call.
+Pending = tuple[ast.Call, Origin]
 
 
 @dataclass(frozen=True)
@@ -78,6 +89,32 @@ class CommandRoles:
 
     flags: dict[str, str] = field(default_factory=dict)
     positions: dict[int, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Summary:
+    """What a function returns and fits on, in terms of its open ends."""
+
+    returned: Origin = UNKNOWN
+    pending: frozenset[Pending] = frozenset()
+
+
+@dataclass
+class _Scope:
+    names: dict[str, Origin]
+    # None at module level; in a function, the fits waiting for a call to name their rows.
+    pending: set[Pending] | None = None
+
+    def lookup(self, name: str) -> Origin:
+        if name in self.names:
+            return self.names[name]
+        return self.module_name(name)
+
+    def module_name(self, name: str) -> Origin:
+        """What a module-level name holds as seen from here: known only at module level."""
+        if self.pending is None:
+            return self.names.get(name, UNKNOWN)
+        return frozenset({Source(MODULE_NAME, name)})
 
 
 class StaticLeakageDetector:
@@ -90,11 +127,26 @@ class StaticLeakageDetector:
 def fit_on_eval_rows(sources: dict[str, str], command: str | None) -> list[Finding]:
     """Lines that fit or take a statistic over the rows to predict, one finding per line."""
     roles = command_roles(command)
-    return [
-        finding
-        for path, tree in python_trees(sources)
-        for finding in _FileTracer(path, tree, roles).findings()
-    ]
+    findings = []
+    for path, tree in python_trees(sources):
+        try:
+            findings += _FileTracer(path, tree, roles).findings()
+        except RecursionError:
+            findings.append(_skipped(path))
+    return findings
+
+
+def _skipped(path: str) -> Finding:
+    return Finding(
+        code="leakage.static_check_skipped",
+        detector=DETECTOR,
+        severity="info",
+        evidence=(
+            "the file nests its code too deeply to follow, so it was not checked for fits "
+            "on the rows to predict"
+        ),
+        location=path,
+    )
 
 
 def command_roles(command: str | None) -> CommandRoles:
@@ -147,19 +199,17 @@ class _FileTracer:
         }
         self.arguments = _argument_sources(tree, roles.flags)
         self.helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-        self.module_names: dict[str, Origin] = {}
-        self.returns: dict[tuple[str, frozenset[tuple[str, Origin]], int], Origin] = {}
+        self.summaries: dict[tuple[str, int], _Summary] = {}
         self.located: dict[int, Finding] = {}
 
     def findings(self) -> list[Finding]:
-        self._block(self.tree.body, self.module_names, depth=0)
+        self._block(self.tree.body, _Scope({}), depth=0)
         # Each function on its own too, so code that reads its rows inside main() is seen.
         for helper in self.helpers.values():
-            parameters = dict.fromkeys(_parameter_names(helper), UNKNOWN)
-            self._block(helper.body, {**self.module_names, **parameters}, depth=0)
+            self._summary(helper, depth=0)
         return [self.located[line] for line in sorted(self.located)]
 
-    def _block(self, statements: list[ast.stmt], names: dict[str, Origin], depth: int) -> Origin:
+    def _block(self, statements: list[ast.stmt], scope: _Scope, depth: int) -> Origin:
         """Walks statements in order; returns where the rows of any ``return`` came from."""
         returned = UNKNOWN
         for statement in statements:
@@ -167,38 +217,44 @@ class _FileTracer:
                 continue
             headers, blocks = _parts(statement)
             for header in headers:
-                self._check_calls(header, names, depth)
+                self._check_calls(header, scope, depth)
             if isinstance(statement, ast.Return):
-                returned |= self._origin(statement.value, names, depth)
-            self._bind(statement, names, depth)
+                returned |= self._origin(statement.value, scope, depth)
+            self._bind(statement, scope, depth)
             for block in blocks:
-                returned |= self._block(block, names, depth)
+                returned |= self._block(block, scope, depth)
         return returned
 
-    def _check_calls(self, node: ast.AST, names: dict[str, Origin], depth: int) -> None:
+    def _check_calls(self, node: ast.AST, scope: _Scope, depth: int) -> None:
         for call in ast.walk(node):
             if not isinstance(call, ast.Call):
                 continue
-            learned_from = self._fitted_rows(call, names, depth)
-            if any(source.role == EVAL for source in learned_from):
-                self._locate(call, learned_from)
+            self._learned(call, self._fitted_rows(call, scope, depth), scope)
             if self._is_helper_call(call):
-                self._call_helper(call, names, depth)
+                self._call_helper(call, scope, depth)
 
-    def _fitted_rows(self, call: ast.Call, names: dict[str, Origin], depth: int) -> Origin:
+    def _fitted_rows(self, call: ast.Call, scope: _Scope, depth: int) -> Origin:
         """Rows a fit or a statistic across rows learns from; nothing for other calls."""
         func = call.func
         if not isinstance(func, ast.Attribute):
             return UNKNOWN
         if func.attr in FITS:
-            return self._origin(_argument(call, 0, "X"), names, depth)
+            return self._origin(_argument(call, 0, "X"), scope, depth)
         if _is_numpy(func.value):
             if func.attr in NUMPY_STATISTICS and _across_rows(call, _axis_position(func.attr) + 1):
-                return self._origin(_argument(call, 0, "a"), names, depth)
+                return self._origin(_argument(call, 0, "a"), scope, depth)
             return UNKNOWN
         if func.attr in STATISTICS and _across_rows(call, _axis_position(func.attr)):
-            return self._origin(func.value, names, depth)
+            return self._origin(func.value, scope, depth)
         return UNKNOWN
+
+    def _learned(self, call: ast.Call, learned_from: Origin, scope: _Scope) -> None:
+        """Locates a fit on known predicted rows; one on open ends waits for the call."""
+        known = frozenset(source for source in learned_from if source.role in (TRAIN, EVAL))
+        if any(source.role == EVAL for source in known):
+            self._locate(call, known)
+        if scope.pending is not None and known != learned_from:
+            scope.pending.add((call, learned_from))
 
     def _locate(self, call: ast.Call, learned_from: Origin) -> None:
         if call.lineno in self.located:
@@ -211,65 +267,61 @@ class _FileTracer:
             location=f"{self.path}:{call.lineno}",
         )
 
-    def _bind(self, statement: ast.stmt, names: dict[str, Origin], depth: int) -> None:
+    def _bind(self, statement: ast.stmt, scope: _Scope, depth: int) -> None:
         if isinstance(statement, ast.Assign):
             for target in statement.targets:
-                self._assign(target, statement.value, names, depth)
+                self._assign(target, statement.value, scope, depth)
         elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-            self._assign(statement.target, statement.value, names, depth)
+            self._assign(statement.target, statement.value, scope, depth)
 
-    def _assign(
-        self, target: ast.expr, value: ast.expr, names: dict[str, Origin], depth: int
-    ) -> None:
+    def _assign(self, target: ast.expr, value: ast.expr, scope: _Scope, depth: int) -> None:
         if isinstance(target, ast.Name):
-            names[target.id] = self._origin(value, names, depth)
+            scope.names[target.id] = self._origin(value, scope, depth)
         elif isinstance(target, ast.Tuple | ast.List):
             pairs = _same_length(target, value)
             for index, element in enumerate(target.elts):
                 if pairs:
-                    self._assign(element, value.elts[index], names, depth)
+                    self._assign(element, value.elts[index], scope, depth)
                 elif isinstance(element, ast.Name):
-                    names[element.id] = UNKNOWN
+                    scope.names[element.id] = UNKNOWN
 
-    def _origin(self, node: ast.expr | None, names: dict[str, Origin], depth: int) -> Origin:
+    def _origin(self, node: ast.expr | None, scope: _Scope, depth: int) -> Origin:
         """Which training or predicted rows an expression holds, as far as it can be told."""
+        # A loop, not recursion: a chain like rows.copy().copy()... can be thousands long.
+        while node is not None:
+            source = self._read_source(node)
+            if source:
+                return frozenset({source})
+            inner = _row_keeping_inner(node)
+            if inner is None:
+                break
+            node = inner
         if isinstance(node, ast.Name):
-            return names.get(node.id, UNKNOWN)
-        if isinstance(node, ast.Subscript):
-            source = _environment_item(node) or self._argv_item(node)
-            return frozenset({source}) if source else self._origin(node.value, names, depth)
-        if isinstance(node, ast.Attribute):
-            return self._attribute_origin(node, names, depth)
+            return scope.lookup(node.id)
         if isinstance(node, ast.Call):
-            return self._call_origin(node, names, depth)
+            return self._call_origin(node, scope, depth)
         if isinstance(node, ast.List | ast.Tuple):
-            return frozenset().union(*(self._origin(item, names, depth) for item in node.elts))
-        if isinstance(node, ast.Starred):
-            return self._origin(node.value, names, depth)
+            return frozenset().union(*(self._origin(item, scope, depth) for item in node.elts))
         return UNKNOWN
 
-    def _attribute_origin(
-        self, node: ast.Attribute, names: dict[str, Origin], depth: int
-    ) -> Origin:
-        if node.attr in self.arguments:
-            return frozenset({self.arguments[node.attr]})
-        if node.attr in KEEPING_ATTRIBUTES:
-            return self._origin(node.value, names, depth)
-        return UNKNOWN
+    def _read_source(self, node: ast.expr) -> Source | None:
+        """The rows an expression reads directly: an environment variable, argument or argv."""
+        if isinstance(node, ast.Subscript):
+            return _environment_item(node) or self._argv_item(node)
+        if isinstance(node, ast.Attribute):
+            return self.arguments.get(node.attr)
+        if isinstance(node, ast.Call):
+            return _environment_call(node)
+        return None
 
-    def _call_origin(self, call: ast.Call, names: dict[str, Origin], depth: int) -> Origin:
-        source = _environment_call(call)
-        if source:
-            return frozenset({source})
+    def _call_origin(self, call: ast.Call, scope: _Scope, depth: int) -> Origin:
         callee = _callee_name(call.func)
         if callee in READERS:
-            return self._origin(_argument(call, 0, "filepath_or_buffer"), names, depth)
+            return self._origin(_argument(call, 0, "filepath_or_buffer"), scope, depth)
         if callee in COMBINERS:
-            return self._origin(_argument(call, 0, "objs"), names, depth)
-        if isinstance(call.func, ast.Attribute) and call.func.attr in KEEPING_METHODS:
-            return self._origin(call.func.value, names, depth)
+            return self._origin(_argument(call, 0, "objs"), scope, depth)
         if self._is_helper_call(call):
-            return self._call_helper(call, names, depth)
+            return self._call_helper(call, scope, depth)
         return UNKNOWN
 
     def _argv_item(self, node: ast.Subscript) -> Source | None:
@@ -281,30 +333,70 @@ class _FileTracer:
     def _is_helper_call(self, call: ast.Call) -> bool:
         return isinstance(call.func, ast.Name) and call.func.id in self.helpers
 
-    def _call_helper(self, call: ast.Call, names: dict[str, Origin], depth: int) -> Origin:
-        """Walks a function of this file with its arguments' rows; returns its result's rows."""
+    def _call_helper(self, call: ast.Call, scope: _Scope, depth: int) -> Origin:
+        """Fills a function's open ends with this call's rows; returns its result's rows."""
         if depth >= MAX_HELPER_DEPTH:
             return UNKNOWN
         helper = self.helpers[call.func.id]
-        parameters = self._bound_parameters(helper, call, names, depth)
-        key = (helper.name, frozenset(parameters.items()), depth)
-        if key not in self.returns:
-            self.returns[key] = UNKNOWN
-            scope = {**self.module_names, **parameters}
-            self.returns[key] = self._block(helper.body, scope, depth + 1)
-        return self.returns[key]
+        summary = self._summary(helper, depth + 1)
+        arguments = self._bound_parameters(helper, call, scope, depth)
+        for fit, learned_from in summary.pending:
+            self._learned(fit, _filled(learned_from, arguments, scope), scope)
+        return _filled(summary.returned, arguments, scope)
+
+    def _summary(self, helper: ast.FunctionDef, depth: int) -> _Summary:
+        """Reads a function once per depth, its parameters and module names left open."""
+        key = (helper.name, depth)
+        if key not in self.summaries:
+            # Stands in while the function is read, so recursion ends.
+            self.summaries[key] = _Summary()
+            parameters = {
+                name: frozenset({Source(PARAMETER, name)}) for name in _parameter_names(helper)
+            }
+            scope = _Scope(parameters, pending=set())
+            returned = self._block(helper.body, scope, depth)
+            self.summaries[key] = _Summary(returned, frozenset(scope.pending))
+        return self.summaries[key]
 
     def _bound_parameters(
-        self, helper: ast.FunctionDef, call: ast.Call, names: dict[str, Origin], depth: int
+        self, helper: ast.FunctionDef, call: ast.Call, scope: _Scope, depth: int
     ) -> dict[str, Origin]:
         bound = dict.fromkeys(_parameter_names(helper), UNKNOWN)
         positional = [*helper.args.posonlyargs, *helper.args.args]
         for parameter, value in zip(positional, call.args, strict=False):
-            bound[parameter.arg] = self._origin(value, names, depth)
+            bound[parameter.arg] = self._origin(value, scope, depth)
         for keyword in call.keywords:
             if keyword.arg in bound:
-                bound[keyword.arg] = self._origin(keyword.value, names, depth)
+                bound[keyword.arg] = self._origin(keyword.value, scope, depth)
         return bound
+
+
+def _filled(origin: Origin, arguments: dict[str, Origin], caller: _Scope) -> Origin:
+    """A function's open ends replaced by what they hold at one call."""
+    filled: set[Source] = set()
+    for source in origin:
+        if source.role == PARAMETER:
+            filled |= arguments.get(source.via, UNKNOWN)
+        elif source.role == MODULE_NAME:
+            filled |= caller.module_name(source.via)
+        else:
+            filled.add(source)
+    return frozenset(filled)
+
+
+def _row_keeping_inner(node: ast.expr) -> ast.expr | None:
+    """The expression whose rows ``node`` keeps: ``x[...]``, ``x.values``, ``x.copy()``."""
+    if isinstance(node, ast.Subscript | ast.Starred):
+        return node.value
+    if isinstance(node, ast.Attribute) and node.attr in KEEPING_ATTRIBUTES:
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in KEEPING_METHODS
+    ):
+        return node.func.value
+    return None
 
 
 def _argument_sources(tree: ast.Module, flags: dict[str, str]) -> dict[str, Source]:
@@ -434,9 +526,6 @@ def _same_length(target: ast.Tuple | ast.List, value: ast.expr) -> bool:
 
 
 def _evidence(call: ast.Call, learned_from: Origin) -> str:
-    shown = ast.unparse(call.func)
-    if len(shown) > MAX_SHOWN_CALL:
-        shown = f".{call.func.attr}"
     roles = {source.role for source in learned_from}
     rows = (
         "training and predicted rows together"
@@ -445,6 +534,29 @@ def _evidence(call: ast.Call, learned_from: Origin) -> str:
     )
     via = " and ".join(sorted({source.via for source in learned_from}))
     return (
-        f"`{shown}(...)` at line {call.lineno} learns from {rows}, read through {via}; "
-        "its effect on the score was not measured"
+        f"`{_shown_call(call.func)}(...)` at line {call.lineno} learns from {rows}, "
+        f"read through {via}; its effect on the score was not measured"
     )
+
+
+def _shown_call(func: ast.Attribute) -> str:
+    """The called method in a few names only: no strings or other text from the code."""
+    return f"{_shown_owner(func.value)}.{func.attr}"
+
+
+def _shown_owner(node: ast.expr) -> str:
+    if isinstance(node, ast.Call):
+        arguments = "..." if node.args or node.keywords else ""
+        return f"{_shown_name(node.func)}({arguments})"
+    if isinstance(node, ast.Subscript):
+        return f"{_shown_name(node.value)}[...]"
+    return _shown_name(node)
+
+
+def _shown_name(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = node.value.id if isinstance(node.value, ast.Name) else UNSHOWN
+        return f"{owner}.{node.attr}"
+    return UNSHOWN

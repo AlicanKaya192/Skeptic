@@ -135,7 +135,7 @@ def python_trees(sources: dict[str, str]) -> Iterator[tuple[str, ast.Module]]:
     for path, text in sorted(sources.items()):
         try:
             yield path, ast.parse(text)
-        except SyntaxError:
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
             continue
 
 

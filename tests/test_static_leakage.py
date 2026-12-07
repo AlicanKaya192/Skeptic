@@ -1,10 +1,13 @@
+import itertools
+import time
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
 
 from audit_cases import context
-from skeptic.detectors.base import Finding
+from skeptic.detectors import static_leakage
+from skeptic.detectors.base import Finding, python_trees
 from skeptic.detectors.static_leakage import StaticLeakageDetector, fit_on_eval_rows
 from skeptic.verify import eval_rows_fit_unlocated
 from test_cases import CANDIDATES
@@ -12,6 +15,8 @@ from test_verify import LEARNER
 
 CASES = Path(__file__).parent / "static_cases"
 SCRIPT = "solution.py"
+# Before helpers were summarised once, the large source below took about 6 s.
+MAX_SECONDS_FOR_LARGE_SOURCE = 2.0
 ENV_READ = """
 import os
 import numpy as np
@@ -223,12 +228,99 @@ def test_one_line_gets_one_finding():
     assert len(found(source)) == 1
 
 
-def test_vaka_7_candidate_is_located_on_its_median_line():
-    source = CANDIDATES["median_of_all_rows"]
+@pytest.mark.parametrize("name", ["median_of_all_rows", "median_of_all_whole_numbers"])
+def test_vaka_7_and_7b_candidates_are_located_on_their_median_line(name):
+    source = CANDIDATES[name]
 
     [finding] = fit_on_eval_rows({"candidate.py": source}, None)
 
     assert finding.location == f"candidate.py:{line_of(source, '.median()')}"
+
+
+def test_a_function_that_reads_a_global_is_judged_by_the_global_when_it_is_called():
+    source = ENV_READ + (
+        "def fit_scaler():\n"
+        "    return StandardScaler().fit(X)\n"
+        "X = train\n"
+        "honest = fit_scaler()\n"
+        "X = rows\n"
+    )
+    leaking = source.replace("X = train\n", "X = rows\n", 1)
+
+    assert found(source) == []
+    [finding] = found(leaking)
+    assert finding.location == f"{SCRIPT}:{line_of(source, '.fit(X)')}"
+
+
+def test_a_helper_called_on_eval_rows_first_does_not_taint_a_later_call_on_train():
+    source = ENV_READ + (
+        "def prepare(frame):\n"
+        "    return frame.copy()\n"
+        "asked = prepare(rows)\n"
+        "known = prepare(train)\n"
+        "scaler = StandardScaler().fit(known)\n"
+    )
+
+    assert found(source) == []
+
+
+@pytest.mark.parametrize("link", [".copy()", ".values"])
+def test_a_long_chain_of_copies_is_traced_without_running_out_of_stack(link):
+    source = ENV_READ + "deep = rows" + link * 2000 + "\ncentre = deep.mean()\n"
+
+    [finding] = found(source)
+
+    assert finding.location == f"{SCRIPT}:{line_of(source, 'deep.mean()')}"
+
+
+def test_a_file_too_deep_to_trace_is_skipped_with_a_note(monkeypatch):
+    def too_deep(self):
+        if self.path == "deep.py":
+            raise RecursionError("maximum recursion depth exceeded")
+        return original(self)
+
+    original = static_leakage._FileTracer.findings
+    monkeypatch.setattr(static_leakage._FileTracer, "findings", too_deep)
+    sources = {"deep.py": "x = 1\n", SCRIPT: dedent(ENV_READ) + "m = rows.mean()\n"}
+
+    note, located = fit_on_eval_rows(sources, None)
+
+    assert (note.code, note.severity, note.location) == (
+        "leakage.static_check_skipped",
+        "info",
+        "deep.py",
+    )
+    assert located.code == "leakage.fit_on_eval_rows"
+
+
+def test_a_source_too_complex_to_parse_is_skipped():
+    sources = {"unary.py": "x = " + "-" * 200_000 + "1\n", "plain.py": "x = 1\n"}
+
+    assert [path for path, _ in python_trees(sources)] == ["plain.py"]
+
+
+def test_the_evidence_shows_no_text_from_the_candidate():
+    source = ENV_READ + "m = rows['`[see](https://x.example)`'].mean()\n"
+
+    [finding] = found(source)
+
+    assert finding.evidence.startswith("`rows[...].mean(...)` at line ")
+    assert finding.evidence.count("`") == 2
+    assert "](" not in finding.evidence
+
+
+def test_many_calls_of_one_large_helper_stay_fast():
+    parameters = [f"p{index}" for index in range(12)]
+    body = "".join(f"    v{index} = {parameters[index % 12]}.copy()\n" for index in range(400))
+    helper = f"def f({', '.join(parameters)}):\n{body}    return p0\n"
+    mixes = itertools.islice(itertools.product(["rows", "z"], repeat=12), 2000)
+    calls = "".join(f"f({', '.join(mix)})\n" for mix in mixes)
+    source = dedent(ENV_READ) + "z = 1\n" + helper + calls
+
+    started = time.perf_counter()
+    found(source)
+
+    assert time.perf_counter() - started < MAX_SECONDS_FOR_LARGE_SOURCE
 
 
 @pytest.mark.parametrize(
