@@ -1,21 +1,25 @@
 """Command-line entry point: ``skeptic``."""
 
 import argparse
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from skeptic import __version__
 from skeptic._text import counted
+from skeptic.agents.command import CommandAgent
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
+from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
+from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
 from skeptic.report import HTML, MARKDOWN, render
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.update import notify, write_user_setting
-from skeptic.vault import DATA_DIR, SKEPTIC_DIR, seal
+from skeptic.vault import DATA_DIR, SKEPTIC_DIR, read_manifest, seal
 from skeptic.verdict import VERIFIED, Verdict
 from skeptic.verify import verify
 
@@ -29,6 +33,8 @@ REPORTS = ((MARKDOWN, ".md"), (HTML, ".html"))
 ON, OFF = "on", "off"
 LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
+DEFAULT_ITERATIONS = 3
+DEFAULT_AGENT_TIMEOUT_S = 1800.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -68,6 +74,51 @@ def build_parser() -> argparse.ArgumentParser:
     _add_runner_option(check)
     check.set_defaults(handler=_verify)
 
+    instructions = commands.add_parser(
+        "instructions", help="write the workspace rules for coding agents into AGENTS.md/CLAUDE.md"
+    )
+    _add_config_option(instructions)
+    instructions.add_argument(
+        "--target",
+        choices=tuple(TARGET_FILES),
+        default=DEFAULT_TARGET,
+        help=f"agents: AGENTS.md, claude: CLAUDE.md, both (default: {DEFAULT_TARGET})",
+    )
+    instructions.set_defaults(handler=_instructions)
+
+    loop = commands.add_parser(
+        "loop", help="let a coding agent change the code, then eval each change"
+    )
+    loop.add_argument(
+        "--agent",
+        required=True,
+        help="agent command; $prompt_file and $workspace are filled in, no shell runs it",
+    )
+    loop.add_argument(
+        "--iterations",
+        type=_positive_int,
+        default=DEFAULT_ITERATIONS,
+        help=f"agent steps, each followed by one eval (default: {DEFAULT_ITERATIONS})",
+    )
+    loop.add_argument(
+        "--prompt-file", type=Path, help="task for the agent (default: a short generic task)"
+    )
+    loop.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"seed for every eval of the loop (default: {DEFAULT_SEED})",
+    )
+    loop.add_argument(
+        "--timeout",
+        type=_positive_float,
+        default=DEFAULT_AGENT_TIMEOUT_S,
+        help=f"seconds one agent step may take (default: {DEFAULT_AGENT_TIMEOUT_S:g})",
+    )
+    _add_config_option(loop)
+    _add_runner_option(loop)
+    loop.set_defaults(handler=_loop)
+
     settings = commands.add_parser("config", help="change your Skeptic settings")
     setting = settings.add_subparsers(dest="setting", required=True)
     update_check = setting.add_parser(
@@ -95,6 +146,20 @@ def _add_runner_option(parser: argparse.ArgumentParser) -> None:
         help="local: a child process on this machine; docker: a container with no network "
         "(default: local)",
     )
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more (got {value})")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number (got {text})")
+    return value
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -143,12 +208,7 @@ def _eval(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     runner = _make_runner(args.runner, config)
     outcome = run_dev_eval(config, skeptic_home(), runner, args.seed)
-    if outcome.forbidden_access:
-        print(
-            "skeptic: warning: the run opened files it must not read (recorded in the ledger): "
-            + ", ".join(outcome.forbidden_access),
-            file=sys.stderr,
-        )
+    _warn_forbidden_access(outcome)
     if outcome.status == SCORED:
         isolation = "isolated" if runner.isolated else "not isolated"
         print(
@@ -159,6 +219,57 @@ def _eval(args: argparse.Namespace) -> int:
     print(f"skeptic: error: {_failure_reason(outcome, config.run.timeout_s)}", file=sys.stderr)
     _print_candidate_output(outcome)
     return USER_ERROR_EXIT_CODE
+
+
+def _instructions(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    read_manifest(config.workspace)  # refuses a workspace that was never sealed
+    for name in TARGET_FILES[args.target]:
+        path = config.workspace / name
+        print(f"{'wrote' if install_block(path) else 'unchanged'}: {path}")
+    return SUCCESS_EXIT_CODE
+
+
+def _loop(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    agent = CommandAgent(args.agent)
+    prompt = DEFAULT_PROMPT
+    if args.prompt_file is not None:
+        prompt = args.prompt_file.read_text(encoding="utf-8")
+    plan = LoopPlan(prompt, args.iterations, args.seed, args.timeout)
+    runner = _make_runner(args.runner, config)
+    for iteration in run_loop(config, skeptic_home(), runner, agent, plan):
+        if iteration.outcome is None:
+            _report_agent_failure(iteration, plan)
+            return USER_ERROR_EXIT_CODE
+        _report_iteration(iteration, plan, config.run.timeout_s)
+    print("run `skeptic verify` when you are done")
+    return SUCCESS_EXIT_CODE
+
+
+def _report_iteration(iteration: Iteration, plan: LoopPlan, timeout_s: float) -> None:
+    outcome = iteration.outcome
+    prefix = f"iteration {iteration.number}/{plan.iterations}"
+    _warn_forbidden_access(outcome)
+    if outcome.status == SCORED:
+        print(f"{prefix}: dev {outcome.metric} {outcome.score:.4f} (eval #{outcome.number})")
+        return
+    print(f"{prefix}: {_failure_reason(outcome, timeout_s)}", file=sys.stderr)
+    _print_candidate_output(outcome)
+
+
+def _report_agent_failure(iteration: Iteration, plan: LoopPlan) -> None:
+    agent = iteration.agent
+    if agent.timed_out:
+        reason = f"agent stopped after the {plan.agent_timeout_s:g} s limit (--timeout)"
+    else:
+        reason = f"agent exited with exit code {agent.exit_code}"
+    print(
+        f"skeptic: error: iteration {iteration.number}/{plan.iterations}: {reason}; "
+        "the loop stopped before this iteration's eval",
+        file=sys.stderr,
+    )
+    _print_tails((("stdout", agent.stdout_tail), ("stderr", agent.stderr_tail)), "agent")
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -210,8 +321,21 @@ def _failure_reason(outcome: EvalOutcome, timeout_s: float) -> str:
     return f"{outcome.problem}; nothing was scored"
 
 
+def _warn_forbidden_access(outcome: EvalOutcome) -> None:
+    if outcome.forbidden_access:
+        print(
+            "skeptic: warning: the run opened files it must not read (recorded in the ledger): "
+            + ", ".join(outcome.forbidden_access),
+            file=sys.stderr,
+        )
+
+
 def _print_candidate_output(outcome: EvalOutcome) -> None:
-    for name, text in (("stdout", outcome.run.stdout), ("stderr", outcome.run.stderr)):
+    _print_tails((("stdout", outcome.run.stdout), ("stderr", outcome.run.stderr)), "run")
+
+
+def _print_tails(outputs: Sequence[tuple[str, str]], source: str) -> None:
+    for name, text in outputs:
         if text.strip():
-            print(f"--- end of the run's {name} ---", file=sys.stderr)
+            print(f"--- end of the {source}'s {name} ---", file=sys.stderr)
             print(text[-OUTPUT_TAIL_CHARS:].rstrip(), file=sys.stderr)

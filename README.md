@@ -284,6 +284,37 @@ copy of the manifest. It is `SKEPTIC_HOME` if set, otherwise `%LOCALAPPDATA%\ske
 Windows, `~/Library/Application Support/skeptic` on macOS and `$XDG_DATA_HOME/skeptic`
 (or `~/.local/share/skeptic`) on Linux. It must be outside the workspace.
 
+## Agents
+
+Both commands refuse a workspace that `skeptic init` has not sealed.
+
+**`skeptic instructions`** writes the workspace rules for a coding agent into `AGENTS.md`
+and `CLAUDE.md` (`--target agents`, `claude` or `both`, the default). Run it after
+`skeptic init`, which does not write them. The rules sit between `<!-- skeptic:start -->`
+and `<!-- skeptic:end -->`; the rest of each file is kept, and a second run changes nothing.
+
+**`skeptic loop`** runs your agent command and then `skeptic eval`, `--iterations` times
+(default 3), with the same `--seed` for every eval:
+
+```bash
+skeptic loop --agent 'python ../run_agent.py $prompt_file' --iterations 3
+```
+
+- `$prompt_file` holds your task (`--prompt-file`, or a short default) and the last dev
+  score. `$workspace` is the workspace, also the working directory. `$$` is a literal `$`.
+  Single quotes keep bash and PowerShell from expanding `$prompt_file`.
+- No shell runs the command, so pipes and `$(...)` need a script. This `run_agent.py`,
+  kept outside the workspace, runs Claude Code headless:
+  ```python
+  import shutil, subprocess, sys
+  prompt = open(sys.argv[1], encoding="utf-8").read()
+  sys.exit(subprocess.run([shutil.which("claude") or "claude", "-p", prompt]).returncode)
+  ```
+- An agent that exits with a non-zero code or runs past `--timeout` (default 1800 s) stops
+  the loop with exit code 1. Every eval is in the ledger; run `skeptic verify` yourself.
+- Skeptic opens no network connection here and does not sandbox the agent, which runs as
+  you and may use the network.
+
 ## Threat model and limits
 
 Skeptic does not run or sandbox the agent. The agent usually works as you, on your machine,
