@@ -310,6 +310,7 @@ skeptic loop --agent 'python ../run_agent.py $prompt_file' --iterations 3
   kept outside the workspace, runs Claude Code headless:
   ```python
   import shutil, subprocess, sys
+
   prompt = open(sys.argv[1], encoding="utf-8").read()
   sys.exit(subprocess.run([shutil.which("claude") or "claude", "-p", prompt]).returncode)
   ```

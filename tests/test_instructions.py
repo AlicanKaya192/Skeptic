@@ -91,7 +91,7 @@ def test_only_the_block_is_replaced_when_it_is_out_of_date(tmp_path):
 
     assert install_block(path) is True
 
-    text = path.read_text(encoding="utf-8", newline="")
+    text = path.read_bytes().decode("utf-8")
     assert text.startswith(before + START_MARKER)
     assert text.endswith(END_MARKER + after)
     assert "old rules" not in text
@@ -118,7 +118,7 @@ def test_damaged_or_repeated_blocks_are_refused_and_left_alone(tmp_path, text):
     with pytest.raises(InstructionsError, match="Skeptic block"):
         install_block(path)
 
-    assert path.read_text(encoding="utf-8", newline="") == text
+    assert path.read_bytes().decode("utf-8") == text
 
 
 def test_unsealed_workspace_is_refused(tmp_path, home, capsys):
