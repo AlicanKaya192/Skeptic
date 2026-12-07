@@ -1,0 +1,121 @@
+name: Release
+
+# Runs when a tag such as v0.1.0 is pushed. Nothing here uses a stored secret: PyPI and
+# TestPyPI trust this workflow through Trusted Publishing, and the GitHub release is made
+# with the run's own token.
+#
+# One-time setup, done by the maintainer and not by this file:
+#   - a Trusted Publisher for this workflow on pypi.org (environment "pypi") and on
+#     test.pypi.org (environment "testpypi");
+#   - the "pypi" GitHub Environment with required reviewers, so a person approves the
+#     upload to PyPI.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      # The tag goes through the environment so a crafted tag name is never shell code.
+      - name: Tag matches pyproject.toml and the release notes exist
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python scripts/check_release.py "$TAG"
+
+  build:
+    name: build sdist and wheel
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install build
+        run: python -m pip install build
+      - name: Build
+        run: python -m build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: publish to TestPyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/skeptic-ml
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # Pinned to the exact release: this action holds the publishing token.
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: publish-testpypi
+    runs-on: ubuntu-latest
+    # Waits for the reviewers of the "pypi" environment.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/skeptic-ml
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  draft-release:
+    name: draft the GitHub release
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # Only a draft: a person reads it and publishes it.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: >-
+          gh release create "$TAG" dist/*
+          --draft
+          --verify-tag
+          --title "$TAG"
+          --notes-file "docs/releases/${TAG#v}.md"
