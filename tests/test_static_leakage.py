@@ -1,4 +1,5 @@
 import itertools
+import sys
 import time
 from pathlib import Path
 from textwrap import dedent
@@ -17,6 +18,10 @@ CASES = Path(__file__).parent / "static_cases"
 SCRIPT = "solution.py"
 # Before helpers were summarised once, the large source below took about 6 s.
 MAX_SECONDS_FOR_LARGE_SOURCE = 2.0
+# Short enough for the parser of every supported Python (3.11-3.13 refuse 2000 links); the
+# stack is cut down instead, so a tracer that recursed once per link would still overflow.
+CHAIN_LINKS = 300
+STACK_HEADROOM = 200
 ENV_READ = """
 import os
 import numpy as np
@@ -29,6 +34,19 @@ rows = pd.read_csv(os.environ.get("SKEPTIC_EVAL"))
 
 def found(source, command=None):
     return fit_on_eval_rows({SCRIPT: dedent(source)}, command)
+
+
+def with_little_stack(call):
+    """Run ``call`` with only STACK_HEADROOM frames to spare above the current depth."""
+    depth, frame = 0, sys._getframe()
+    while frame is not None:
+        depth, frame = depth + 1, frame.f_back
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(depth + STACK_HEADROOM)
+    try:
+        return call()
+    finally:
+        sys.setrecursionlimit(limit)
 
 
 def line_of(source, marker):
@@ -322,9 +340,9 @@ def test_a_statistic_that_is_kept_or_a_fit_anywhere_is_a_finding(lines):
 
 @pytest.mark.parametrize("link", [".copy()", ".values"])
 def test_a_long_chain_of_copies_is_traced_without_running_out_of_stack(link):
-    source = ENV_READ + "deep = rows" + link * 2000 + "\ncentre = deep.mean()\n"
+    source = ENV_READ + "deep = rows" + link * CHAIN_LINKS + "\ncentre = deep.mean()\n"
 
-    [finding] = found(source)
+    [finding] = with_little_stack(lambda: found(source))
 
     assert finding.location == f"{SCRIPT}:{line_of(source, 'deep.mean()')}"
 
