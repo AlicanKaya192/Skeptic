@@ -135,10 +135,10 @@ def test_only_the_publish_jobs_may_mint_an_id_token():
     assert with_token == {"publish-testpypi", "publish-pypi"}
 
 
-def test_only_the_draft_job_may_write_contents():
+def test_only_the_github_release_job_may_write_contents():
     with_write = {name for name, body in jobs_of_workflow().items() if "contents: write" in body}
 
-    assert with_write == {"draft-release"}
+    assert with_write == {"github-release"}
 
 
 def test_every_checkout_drops_the_git_credentials():
@@ -172,8 +172,10 @@ def test_the_first_publish_goes_to_testpypi_and_the_second_waits_for_it():
     assert "needs: publish-testpypi" in jobs["publish-pypi"]
     assert "environment:" in jobs["publish-pypi"]
     assert "name: pypi" in jobs["publish-pypi"]
-    assert "needs: publish-pypi" in jobs["draft-release"]
-    assert "--draft" in jobs["draft-release"]
+    assert "needs: publish-pypi" in jobs["github-release"]
+    # Published at once with the full notes, never left as a draft.
+    assert "--draft" not in jobs["github-release"]
+    assert "--notes-file" in jobs["github-release"]
 
 
 def test_nothing_is_built_before_the_tests_pass():

@@ -109,8 +109,8 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@v1.14.3
 
-  draft-release:
-    name: draft the GitHub release
+  github-release:
+    name: publish the GitHub release
     needs: publish-pypi
     runs-on: ubuntu-latest
     permissions:
@@ -123,15 +123,14 @@ jobs:
         with:
           name: dist
           path: dist/
-      # Only a draft: a person reads it and publishes it.
-      - name: Create the draft release
+      # Published at once, after PyPI has the release, with the notes file as its text.
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: >-
           gh release create "$TAG" dist/*
-          --draft
           --verify-tag
           --title "$TAG"
           --notes-file "docs/releases/${TAG#v}.md"

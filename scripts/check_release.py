@@ -16,7 +16,7 @@ from pathlib import Path
 
 FAILURE_EXIT_CODE = 1
 TAG_PREFIX = "v"
-# Only X.Y.Z is published: dev and pre-release versions have no notes file and no draft.
+# Only X.Y.Z is published: dev and pre-release versions have no notes file and no GitHub release.
 FINAL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
