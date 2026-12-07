@@ -306,8 +306,8 @@ it off.
 - **When it does not check:** `import skeptic` never checks. The command does not check
   when the `CI` variable is set, when stdout is not a terminal, or on a development version
   (`.dev`).
-- **Failures are silent.** The request gives up after 2 seconds. A failed check prints
-  nothing and does not change the exit code.
+- **Failures are silent.** Each network step of the request waits at most 2 seconds. A
+  failed check prints nothing and does not change the exit code.
 - Pre-releases are not announced. Skeptic never upgrades itself.
 - **Turning it off**, any one of:
   - `SKEPTIC_NO_UPDATE_CHECK=1` in the environment;

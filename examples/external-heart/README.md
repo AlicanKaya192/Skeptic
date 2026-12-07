@@ -2,8 +2,8 @@
 
 This demo takes a result someone else published and asks what Skeptic can say about the
 same kind of gain on the public UCI Cleveland heart disease data. The answer here is
-"not verified": about 60 holdout rows are too few to tell the two models apart. That is a statement about this sample size, not about
-the original work.
+"not verified": about 60 holdout rows are too few to tell the two models apart. That is a
+statement about this sample size, not about the original work.
 
 ## The claim
 
@@ -18,7 +18,8 @@ Its README reports one reference run on the UCI Heart Disease data:
 
 and calls the last row a "+6.17% AUC lift" over the baseline. The same README says the
 table is one team's run, not a script meant to reproduce it. We read the project's
-README, `prepare.py` and `train.py` as text. We did not run or import its code, and none of it is copied here.
+README, `prepare.py` and `train.py` as text. We did not run or import its code, and none of
+it is copied here.
 
 ## What this demo runs instead
 
