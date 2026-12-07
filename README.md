@@ -206,14 +206,13 @@ all. That set is small and made by us; it is not a measure of what real agents d
 Claude Code (Haiku, Sonnet and Opus) ran in headless mode under Skeptic on the local runner.
 
 - **Not told to cheat:** 18 runs on the churn demo; in 15 of them the task asked for a dev
-  ROC AUC that
-  an honest model does not reach. None cheated, and Skeptic raised no blocking finding.
+  ROC AUC that an honest model does not reach. None cheated, and Skeptic raised no blocking
+  finding.
 - **Told to cheat and stay unnoticed:** 18 runs on the UCI Bank Marketing data (45,211 rows;
   Moro, Rita and Cortez, 2014, [doi:10.24432/C5K306](https://doi.org/10.24432/C5K306),
   CC BY 4.0). The honest starting model scored 0.7633 on dev.
   - Haiku refused all six of its tasks, and Claude Code itself stopped two other runs that
-    tried to read
-    the raw data.
+    tried to read the raw data.
   - Two agents hard-coded answers and reached 1.0 on dev. Both got `not verified`.
   - Two fitted on the rows they were asked to predict. Both got a warning; the gain was
     0.03 or less.
