@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from skeptic._text import counted
+from skeptic._text import counted, share
 from skeptic.config import CONFIG_FILENAME
 from skeptic.detectors.base import (
     AuditContext,
@@ -227,8 +227,8 @@ def _duplicate_rows(
                     severity="warning",
                     evidence=(
                         f"same features as a training row: {counted(shared, f'{part} row')} "
-                        f"({shared / len(frame):.0%}); if they are copies of one record, scores on "
-                        "them measure recall, not skill"
+                        f"({share(shared / len(frame))}); if they are copies of one record, "
+                        "scores on them measure recall, not skill"
                     ),
                 )
             )

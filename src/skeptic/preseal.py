@@ -7,7 +7,7 @@ looked for in the raw data, while ``[split]`` can still be set.
 
 import pandas as pd
 
-from skeptic._text import counted
+from skeptic._text import counted, share
 from skeptic.config import SplitSpec
 from skeptic.detectors.leakage import (
     SPLIT_RISKS,
@@ -61,6 +61,6 @@ def _repeated_rows(features: pd.DataFrame) -> list[str]:
         return []
     return [
         f"same features as an earlier row: {counted(repeated, 'row')} "
-        f"({repeated / len(features):.0%}); if they are copies of one record, a random split "
+        f"({share(repeated / len(features))}); if they are copies of one record, a random split "
         "can put one in train and another in the holdout, where a score measures recall, not skill"
     ]

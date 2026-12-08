@@ -289,3 +289,15 @@ def test_init_hint_scores_a_column_with_gaps_on_its_known_rows():
     strongest = strongest_columns(train, TARGET)
 
     assert [(name, round(strength, 2)) for name, strength in strongest] == [("perfect", 1.0)]
+
+
+def test_a_few_shared_rows_among_many_read_as_under_one_percent():
+    data = churn_data()
+    many = pd.concat([data["dev"]] * 3, ignore_index=True)
+    many["x1"] = np.linspace(2, 3, len(many))
+    data["dev"] = pd.concat([many, data["train"].iloc[:1]], ignore_index=True)
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    [duplicate] = [finding for finding in findings if finding.code == "leakage.duplicate_rows"]
+    assert "1 dev row (under 1%)" in duplicate.evidence

@@ -13,6 +13,7 @@ import ast
 
 import numpy as np
 
+from skeptic._text import share
 from skeptic.detectors.base import (
     AuditContext,
     Finding,
@@ -101,7 +102,7 @@ def _row_position(context: AuditContext) -> list[Finding]:
             severity="blocking",
             evidence=(
                 f"after shuffling the dev rows, {stays_in_place:.0%} of the answers stayed at "
-                f"their old positions and only {follows_rows:.0%} moved with their rows"
+                f"their old positions and only {share(follows_rows)} moved with their rows"
             ),
         )
     ]
