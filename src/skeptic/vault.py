@@ -441,8 +441,9 @@ def _read_parquet(path: Path) -> pd.DataFrame:
             f"reading the Parquet dataset {path} needs pyarrow; "
             f'install it with: pip install "{PARQUET_EXTRA}"'
         ) from None
-    except (ValueError, OSError) as error:
-        # pyarrow reports a damaged file as ArrowInvalid, a ValueError, or as an OSError.
+    except (ValueError, OSError, NotImplementedError) as error:
+        # pyarrow reports a damaged file as ArrowInvalid, a ValueError, or as an OSError,
+        # and a column type it cannot turn into pandas as ArrowNotImplementedError.
         raise DatasetError(f"cannot read dataset {path}: {error}") from None
 
 
@@ -529,8 +530,28 @@ def _check_rows_left(rows: np.ndarray, part: str, gap: str) -> None:
 
 
 def _times(frame: pd.DataFrame, name: str) -> np.ndarray:
-    # pandas picks the unit (seconds, microseconds, ...), so these are datetime64, not numbers.
-    return pd.to_datetime(_column(frame, name), errors="raise").to_numpy()
+    """The time column as datetime64 without a zone; times with a zone are moved to UTC.
+
+    pandas picks the unit (seconds, microseconds, ...), so these are datetime64, not numbers.
+    A column without a zone is returned as pandas reads it, so its split stays the same.
+    """
+    try:
+        times = pd.to_datetime(_column(frame, name), errors="raise")
+    except (ValueError, TypeError) as error:
+        raise DatasetError(
+            f"time column '{name}' cannot be read as one kind of time: {error}; write every "
+            "value as a date or time, all with the same time zone or all without one"
+        ) from None
+    if isinstance(times.dtype, pd.DatetimeTZDtype):
+        times = times.dt.tz_convert("UTC").dt.tz_localize(None)
+    missing = int(times.isna().sum())
+    if missing:
+        rows = "1 row has" if missing == 1 else f"{missing} rows have"
+        raise DatasetError(
+            f"time column '{name}': {rows} no time, so the rows cannot be put in order; "
+            "fill in the times or drop those rows"
+        )
+    return times.to_numpy()
 
 
 def _column(frame: pd.DataFrame, name: str) -> pd.Series:

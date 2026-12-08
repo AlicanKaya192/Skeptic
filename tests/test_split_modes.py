@@ -5,9 +5,10 @@ import pytest
 
 from audit_cases import Honest, churn_data, context
 from project_files import write_config_file
+from skeptic.cli import main
 from skeptic.config import ConfigError, SplitSpec, load_config
 from skeptic.detectors.leakage import LeakageDetector
-from skeptic.vault import DatasetError, open_once, seal
+from skeptic.vault import DatasetError, open_once, plan_split, seal
 
 TARGET = "churned"
 ROWS = 200
@@ -111,3 +112,53 @@ def test_columns_named_in_the_split_raise_no_warning():
     findings = LeakageDetector().check(context(Honest(), data, ledger=ledger))
 
     assert "leakage.time_column_not_used" not in {finding.code for finding in findings}
+
+
+def time_plan(tmp_path, values):
+    config = load_config(
+        write_config_file(tmp_path / "project", dataset_with(tmp_path, day=values))
+    )
+    config = dataclasses.replace(config, split=dataclasses.replace(config.split, time_column="day"))
+    return plan_split(config, tmp_path / "home")
+
+
+def test_times_with_a_zone_are_split_in_utc(tmp_path):
+    # Midnight in Istanbul is 21:00 UTC the day before, so the order is the same.
+    days = pd.date_range("2025-01-01", periods=ROWS, freq="D")
+    istanbul = list(days.strftime("%Y-%m-%dT%H:%M:%S+03:00"))
+
+    plan = time_plan(tmp_path, istanbul)
+
+    holdout = pd.to_datetime(plan.parts.holdout["day"], utc=True)
+    train = pd.to_datetime(plan.parts.train["day"], utc=True)
+    assert train.max() < holdout.min()
+    assert plan.rows == {"train": 120, "dev": 40, "holdout": 40}
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (["2025-01-01"] * (ROWS - 1) + ["2025-01-02T00:00:00+03:00"], "one kind of time"),
+        (["2025-01-01T00:00:00"] * (ROWS - 1) + ["2025-01-02T00:00:00Z"], "one kind of time"),
+        (["2025-01-01"] * (ROWS - 1) + ["next tuesday"], "one kind of time"),
+        (["2025-01-01"] * (ROWS - 1) + [None], "1 row has no time"),
+    ],
+    ids=["zone-and-no-zone", "iso-zone-and-no-zone", "not-a-time", "empty"],
+)
+def test_a_time_column_that_cannot_order_the_rows_is_a_dataset_error(tmp_path, values, message):
+    with pytest.raises(DatasetError, match=rf"time column 'day'.*{message}"):
+        time_plan(tmp_path, values)
+
+
+def test_a_mixed_time_column_exits_one_before_anything_is_sealed(tmp_path, capsys):
+    values = ["2025-01-01"] * (ROWS - 1) + ["2025-01-02T00:00:00+03:00"]
+    path = write_config_file(tmp_path / "project", dataset_with(tmp_path, day=values))
+    text = path.read_text(encoding="utf-8").replace("[split]\n", '[split]\ntime_column = "day"\n')
+    path.write_text(text, encoding="utf-8")
+
+    assert main(["init", "--config", str(path)]) == 1
+
+    error = capsys.readouterr().err
+    assert error.startswith("skeptic: error:")
+    assert "Traceback" not in error
+    assert not (tmp_path / "project" / ".skeptic").exists()

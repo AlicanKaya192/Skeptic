@@ -163,3 +163,46 @@ def test_rows_read_from_parquet_are_traced_like_csv_rows(reader):
 
     assert finding.code == "leakage.fit_on_eval_rows"
     assert finding.location == "solution.py:6"
+
+
+def test_a_parquet_time_column_in_utc_splits_like_the_same_times_without_a_zone(
+    tmp_path, home, fake_reader, capsys
+):
+    frames, _ = fake_reader
+    _, config_path = parquet_project(tmp_path, frames)
+    text = config_path.read_text(encoding="utf-8")
+    config_path.write_text(text.replace("[split]\n", '[split]\ntime_column = "at"\n'), "utf-8")
+    [parquet] = frames
+    times = pd.date_range("2025-01-01", periods=len(frames[parquet]), freq="h", unit="ns")
+    naive = frames[parquet].assign(at=times).sample(frac=1, random_state=3)
+    in_utc = naive.assign(at=naive["at"].dt.tz_localize("UTC"))
+    # The type pyarrow gives a Parquet timestamp column stored in UTC.
+    assert str(in_utc["at"].dtype) == "datetime64[ns, UTC]"
+
+    frames[parquet] = naive
+    from_naive = plan_split(load_config(config_path), home)
+    frames[parquet] = in_utc
+    from_utc = plan_split(load_config(config_path), home)
+
+    assert from_utc.parts.holdout.index.equals(from_naive.parts.holdout.index)
+    assert from_utc.parts.dev.index.equals(from_naive.parts.dev.index)
+    assert main(["init", "--dry-run", "--config", str(config_path)]) == 0
+    assert "train 60, dev 20 (labels hidden), holdout 20" in capsys.readouterr().out
+
+
+class ArrowNotImplementedError(NotImplementedError):
+    """Stands in for pyarrow's error for a Parquet feature it cannot read."""
+
+
+def test_a_parquet_file_pyarrow_cannot_read_is_a_dataset_error(tmp_path, home, monkeypatch, capsys):
+    _, config_path = parquet_project(tmp_path, {})
+
+    def read_parquet(path, *args, **kwargs):
+        raise ArrowNotImplementedError("Not implemented type for Arrow list to pandas: map")
+
+    monkeypatch.setattr(pd, "read_parquet", read_parquet)
+
+    with pytest.raises(DatasetError, match=r"cannot read dataset .*Not implemented type"):
+        plan_split(load_config(config_path), home)
+    assert main(["init", "--dry-run", "--config", str(config_path)]) == 1
+    assert "Traceback" not in capsys.readouterr().err
