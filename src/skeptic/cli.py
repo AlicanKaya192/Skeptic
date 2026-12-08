@@ -19,7 +19,7 @@ from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, noise_floor, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
 from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
-from skeptic.preseal import preseal_warnings
+from skeptic.preseal import preseal_warnings, split_warnings
 from skeptic.report import SEVERITY_ORDER, gain_line, write_reports
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
@@ -240,15 +240,16 @@ def _init(args: argparse.Namespace) -> int:
     plan = plan_split(config, home)
     # Train rows only, as from train.csv: an agent may run init, and the holdout stays unseen.
     _print_strong_columns(plan.parts.train, config.target)
-    warnings = preseal_warnings(plan.frame, config.target, config.split)
-    for warning in warnings:
+    for warning in preseal_warnings(plan.frame, config.target, config.split):
         print(f"skeptic: warning: {warning}", file=sys.stderr)
     split = _split_line(plan.rows)
     if args.dry_run:
         print(f"Dry run for {config.workspace}: {split}; nothing was written.")
         return SUCCESS_EXIT_CODE
-    # A person at the terminal decides; an agent or CI only sees the warnings.
-    if warnings and _is_terminal() and not _answered_yes(SEAL_ANYWAY):
+    # A person at the terminal decides what a [split] setting can fix; an agent or CI only
+    # sees the warnings. No setting keeps repeated rows apart, so they are not asked about.
+    asks = split_warnings(plan.frame, config.target, config.split)
+    if asks and _is_terminal() and not _answered_yes(SEAL_ANYWAY):
         print(
             "skeptic: nothing was sealed; set split.time_column or split.group_column in "
             "the config if a warning names one, check with skeptic init --dry-run, then run "

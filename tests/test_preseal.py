@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from skeptic.config import SplitSpec
-from skeptic.preseal import preseal_warnings
+from skeptic.preseal import preseal_warnings, split_warnings
 from test_cases import CASES
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -99,6 +99,24 @@ def test_rows_told_apart_only_by_an_id_still_count_as_the_same():
     [warning] = preseal_warnings(data, TARGET, SplitSpec())
 
     assert "1 row (" in warning
+
+
+def test_a_few_repeated_rows_are_not_named():
+    # Under 1%: as in the credit card dataset, where 56 of 30,000 customers look alike.
+    rows = 200
+    data = pd.DataFrame({"x": [index * 0.25 for index in range(rows)], TARGET: [0, 1] * 100})
+    data.loc[1, "x"] = data.loc[0, "x"]
+
+    assert preseal_warnings(data, TARGET, SplitSpec()) == []
+
+
+def test_only_the_split_columns_call_for_an_answer():
+    data = frame(date=DAYS)
+    data.loc[1, "x"] = data.loc[0, "x"]
+
+    assert len(preseal_warnings(data, TARGET, SplitSpec())) == 2
+    [warning] = split_warnings(data, TARGET, SplitSpec())
+    assert "split.time_column" in warning
 
 
 def test_clean_data_gives_no_warning():

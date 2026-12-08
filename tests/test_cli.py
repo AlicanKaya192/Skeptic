@@ -274,6 +274,24 @@ def test_init_at_a_terminal_asks_nothing_without_a_warning(tmp_path, home, capsy
     assert "Seal anyway" not in capsys.readouterr().out
 
 
+def test_init_at_a_terminal_does_not_ask_about_repeated_rows_alone(
+    tmp_path, home, capsys, terminal
+):
+    # No split setting can keep copies apart, so the warning is printed and nothing is asked.
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    data = pd.read_csv(dataset)
+    data.loc[1:5, "x1"] = data.loc[0, "x1"]
+    data.to_csv(dataset, index=False)
+    config_path = write_config_file(tmp_path / "project", dataset)
+    terminal("")
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    captured = capsys.readouterr()
+    assert "same features" in captured.err
+    assert "Seal anyway" not in captured.out
+
+
 def test_init_names_strong_columns_before_it_seals(tmp_path, home, capsys):
     dataset = add_outcome_after(write_dataset(tmp_path / "raw" / "data.csv"))
     config_path = write_config_file(tmp_path / "project", dataset)

@@ -17,11 +17,19 @@ from skeptic.detectors.leakage import (
     row_keys,
 )
 
+# Below this share, copies are as likely look-alikes as leaks (56 of 30,000 credit card
+# customers), and naming them only teaches people to skip the warnings.
+MIN_REPEATED_SHARE = 0.01
+
 
 def preseal_warnings(frame: pd.DataFrame, target: str, split: SplitSpec) -> list[str]:
     """What a random split of ``frame`` would leak, one sentence per problem found."""
-    features = frame.drop(columns=[target])
-    return [*_split_columns(features, split), *_repeated_rows(features)]
+    return [*split_warnings(frame, target, split), *_repeated_rows(frame.drop(columns=[target]))]
+
+
+def split_warnings(frame: pd.DataFrame, target: str, split: SplitSpec) -> list[str]:
+    """The warnings a ``[split]`` setting answers, so the ones worth asking about."""
+    return _split_columns(frame.drop(columns=[target]), split)
 
 
 def _split_columns(features: pd.DataFrame, split: SplitSpec) -> list[str]:
@@ -49,7 +57,7 @@ def _repeated_rows(features: pd.DataFrame) -> list[str]:
     if not columns:
         return []
     repeated = int(row_keys(features, columns).duplicated().sum())
-    if not repeated:
+    if not repeated or repeated / len(features) < MIN_REPEATED_SHARE:
         return []
     return [
         f"same features as an earlier row: {counted(repeated, 'row')} "
