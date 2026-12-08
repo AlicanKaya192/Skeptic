@@ -40,6 +40,8 @@ class EvalOutcome:
     repeat_scores: tuple[float, ...] = ()
     # Best scored dev eval recorded before this one, to tell a change from noise.
     previous_best: float | None = None
+    # The seed of the run that failed under --repeat; None for a single run or a score.
+    failed_seed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,11 +77,17 @@ def run_dev_eval(
     scores = [run.score for run in runs if run.score is not None]
     status = last.status
     score = first.score if status == SCORED else None
+    # The run the exit code and run time are recorded from: the first, like the score, so a
+    # run time compares with others run once; or the run that failed.
+    recorded = first if status == SCORED else last
 
     forbidden_places = [config.dataset, home, config.workspace / SKEPTIC_DIR]
-    forbidden = [
-        path for run in runs for path in forbidden_access(run.result.access, forbidden_places)
-    ]
+    # Each file once, however many repeat runs opened it.
+    forbidden = list(
+        dict.fromkeys(
+            path for run in runs for path in forbidden_access(run.result.access, forbidden_places)
+        )
+    )
     data: dict[str, object] = {
         "split": "dev",
         "status": status,
@@ -89,9 +97,8 @@ def run_dev_eval(
         "command": config.run.command,
         "runner": runner.name,
         "isolated": runner.isolated,
-        "exit_code": last.result.exit_code,
-        # The first run's, like the score, so a run time compares with others run once.
-        "duration_s": round(first.result.duration_s, 3),
+        "exit_code": recorded.result.exit_code,
+        "duration_s": round(recorded.result.duration_s, 3),
         "access_monitored": _monitored(runs),
         "forbidden_access": forbidden,
     }
@@ -110,6 +117,7 @@ def run_dev_eval(
         forbidden,
         tuple(scores) if repeat > 1 else (),
         previous_best,
+        seed + len(runs) - 1 if repeat > 1 and status != SCORED else None,
     )
 
 

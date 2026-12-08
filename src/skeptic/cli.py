@@ -430,10 +430,14 @@ def _make_runner(name: str, config: Config) -> Runner:
 
 def _failure_reason(outcome: EvalOutcome, timeout_s: float) -> str:
     if outcome.status == "timeout":
-        return f"run stopped after the {timeout_s:g} s limit (run.timeout); nothing was scored"
-    if outcome.status == "failed":
-        return f"run failed with exit code {outcome.run.exit_code}; nothing was scored"
-    return f"{outcome.problem}; nothing was scored"
+        reason = f"run stopped after the {timeout_s:g} s limit (run.timeout)"
+    elif outcome.status == "failed":
+        reason = f"run failed with exit code {outcome.run.exit_code}"
+    else:
+        reason = str(outcome.problem)
+    if outcome.failed_seed is not None:
+        reason += f" (the --repeat run under seed {outcome.failed_seed})"
+    return f"{reason}; nothing was scored"
 
 
 def _warn_forbidden_access(outcome: EvalOutcome) -> None:
