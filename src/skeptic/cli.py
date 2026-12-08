@@ -37,7 +37,7 @@ OUTPUT_TAIL_CHARS = 4000
 DEFAULT_ITERATIONS = 3
 DEFAULT_AGENT_TIMEOUT_S = 1800.0
 SEAL_ANYWAY = "Seal anyway? [y/N] "
-YES = "y"
+YES = ("y", "yes")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -258,8 +258,9 @@ def _is_terminal() -> bool:
 
 def _answered_yes(question: str) -> bool:
     try:
-        return input(question).strip().lower() == YES
-    except EOFError:
+        return input(question).strip().lower() in YES
+    except (EOFError, KeyboardInterrupt):
+        print()  # the cursor is still on the question's line
         return False
 
 

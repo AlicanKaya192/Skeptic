@@ -255,9 +255,10 @@ def test_init_at_a_terminal_seals_nothing_unless_told_yes(home, dated, capsys, t
     assert not home.exists()
 
 
-def test_init_at_a_terminal_seals_when_told_yes(home, dated, capsys, terminal):
+@pytest.mark.parametrize("answer", ["y\n", "Y\n", "yes\n", "YES\n"])
+def test_init_at_a_terminal_seals_when_told_yes(home, dated, capsys, terminal, answer):
     workspace, config_path = dated
-    terminal("y\n")
+    terminal(answer)
 
     assert main(["init", "--config", str(config_path)]) == 0
 
@@ -311,3 +312,21 @@ def test_dry_run_skips_the_update_check_so_it_writes_nothing(tmp_path, home, cap
     assert main(["init", "--dry-run", "--config", str(config_path)]) == 0
 
     assert not home.exists()
+
+
+def test_ctrl_c_at_the_question_seals_nothing_and_shows_no_traceback(
+    home, dated, capsys, terminal, monkeypatch
+):
+    workspace, config_path = dated
+    terminal("")
+
+    def interrupted(question):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interrupted)
+
+    exit_code = main(["init", "--config", str(config_path)])
+
+    assert exit_code == 1
+    assert "Traceback" not in capsys.readouterr().err
+    assert not (workspace / ".skeptic").exists()

@@ -7,6 +7,7 @@ and dev or holdout, and a column that alone gives away the target, come from the
 data rather than from the agent, so they are warnings (plan §16.5).
 """
 
+import re
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
@@ -41,6 +42,10 @@ HINT_COLUMNS = 3
 PROBE_SCALE = 1000.0
 PROBE_SHIFT = 100.0
 TIME_PARSE_SHARE = 0.9
+# A year, or a numeric date such as 01/02/24: month or day names alone are categories.
+YEAR_PATTERN = r"\d{4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2}"
+# id as a word at the end of a name: id, customer_id, Order ID, userId; not paid or acid.
+ID_NAME = re.compile(r"(?:^|[\s_-])[iI][dD]$|[a-z0-9](?:Id|ID)$")
 # What a random split leaks when it ignores the column each split setting names.
 SPLIT_RISKS = {
     "time_column": "later rows teach earlier ones",
@@ -351,10 +356,11 @@ def looks_like_time(column: pd.Series) -> bool:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         parsed = pd.to_datetime(column, errors="coerce", format="mixed")
-    return bool(parsed.notna().mean() >= TIME_PARSE_SHARE)
+    dated = parsed.notna() & column.astype(str).str.contains(YEAR_PATTERN)
+    return bool(dated.mean() >= TIME_PARSE_SHARE)
 
 
 def looks_like_group(name: str, column: pd.Series) -> bool:
     """An id that repeats: rows that belong together, such as one customer's orders."""
     repeats = 1 < column.nunique() < len(column)
-    return name.lower().endswith("id") and repeats and not identifies_rows(column)
+    return bool(ID_NAME.search(name)) and repeats and not identifies_rows(column)

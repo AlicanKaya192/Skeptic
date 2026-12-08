@@ -43,6 +43,33 @@ def test_a_repeating_id_suggests_a_group_split():
     assert 'split.group_column = "customer_id"' in warning
 
 
+@pytest.mark.parametrize("name", ["customer_id", "userId", "userID", "id", "Order ID"])
+def test_a_repeating_id_is_found_by_the_word_id_at_the_end_of_its_name(name):
+    [warning] = preseal_warnings(frame(**{name: CUSTOMERS}), TARGET, SplitSpec())
+
+    assert f'split.group_column = "{name}"' in warning
+
+
+# Names that only end in the letters "id", as in the wine and loan datasets.
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [("citric acid", [0.1, 0.2] * (ROWS // 2)), ("paid", [0, 1] * (ROWS // 2))],
+)
+def test_a_name_that_only_ends_in_the_letters_id_is_not_a_group(name, values):
+    assert preseal_warnings(frame(**{name: values}), TARGET, SplitSpec()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [
+        ("month", ["may", "jun", "jul", "aug"] * (ROWS // 4)),
+        ("day_of_week", ["mon", "tue", "wed", "thu"] * (ROWS // 4)),
+    ],
+)
+def test_month_or_day_names_without_a_year_are_not_dates(name, values):
+    assert preseal_warnings(frame(**{name: values}), TARGET, SplitSpec()) == []
+
+
 def test_a_repeating_id_used_by_the_split_gives_no_warning():
     split = SplitSpec(group_column="customer_id")
 
