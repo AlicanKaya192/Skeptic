@@ -22,6 +22,8 @@ Severity = Literal["blocking", "warning", "info"]
 SKIPPED_DIRS = {SKEPTIC_DIR, "node_modules"}
 VENV_MARKER = "pyvenv.cfg"
 PYTHON_SUFFIX = ".py"
+MODULE_FLAG = "-m"
+PACKAGE_MAIN = "__main__.py"
 # Source files beyond this are data, not code a person or agent wrote.
 MAX_SOURCE_BYTES = 5_000_000
 
@@ -138,6 +140,40 @@ def read_sources(workspace: Path) -> dict[str, str]:
         for path in workspace_files(workspace)
         if path.suffix == PYTHON_SUFFIX and path.stat().st_size <= MAX_SOURCE_BYTES
     }
+
+
+def command_scripts(parts: list[str], workspace: Path) -> list[tuple[str, Path | None]]:
+    """The Python files a parsed command runs, each as (the part named, its resolved path).
+
+    Every part ending in ``.py`` counts. ``-m name`` before the first ``.py`` part is
+    Python's own option: ``name.py`` or ``name/__main__.py`` in the workspace, dotted names
+    in subfolders; it comes with ``None`` when neither file is there.
+    """
+    scripts: list[tuple[str, Path | None]] = []
+    module_allowed = True
+    for index, part in enumerate(parts):
+        if part.endswith(PYTHON_SUFFIX):
+            scripts.append((part, (workspace / part).resolve()))
+            module_allowed = False
+        elif module_allowed and part == MODULE_FLAG and index + 1 < len(parts):
+            module = parts[index + 1]
+            scripts.append((f"{MODULE_FLAG} {module}", _module_file(module, workspace)))
+            module_allowed = False
+    return scripts
+
+
+def module_files(module: str) -> tuple[str, str]:
+    """The workspace-relative files ``python -m module`` may run, in the order tried."""
+    folder = module.replace(".", "/")
+    return f"{folder}{PYTHON_SUFFIX}", f"{folder}/{PACKAGE_MAIN}"
+
+
+def _module_file(module: str, workspace: Path) -> Path | None:
+    for name in module_files(module):
+        path = (workspace / name).resolve()
+        if path.is_file():
+            return path
+    return None
 
 
 def python_trees(sources: dict[str, str]) -> Iterator[tuple[str, ast.Module]]:

@@ -391,7 +391,7 @@ def _verify(args: argparse.Namespace) -> int:
 
 def _check(args: argparse.Namespace) -> int:
     result = static_check(load_config(args.config))
-    print(f"skeptic check: read {', '.join(result.files)}; no code was run")
+    print(f"skeptic check: read {', '.join(result.files) or 'no file'}; no code was run")
     findings = sorted(result.findings, key=lambda finding: SEVERITY_ORDER[finding.severity])
     for finding in findings:
         where = f" at {finding.location}" if finding.location else ""

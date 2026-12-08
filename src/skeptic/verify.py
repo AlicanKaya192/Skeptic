@@ -23,6 +23,7 @@ from skeptic.detectors.base import (
     ChancePredictor,
     Finding,
     Predictor,
+    command_scripts,
     read_sources,
 )
 from skeptic.detectors.holdout_access import HoldoutAccessDetector
@@ -59,7 +60,6 @@ FRESH_SEEDS = 5
 SEED_RESAMPLES = 2_000
 CHANCE_BASELINE = "constant prediction (chance)"
 CANDIDATE_ID_CHARS = 16
-PYTHON_SUFFIX = ".py"
 
 
 class VerifyError(SkepticError):
@@ -329,11 +329,9 @@ def _unsealed_scripts(command: str, workspace: Path, pinned: dict[str, str]) -> 
         return []
     root = workspace.resolve()
     unsealed = []
-    for part in parts:
-        if not part.endswith(PYTHON_SUFFIX):
-            continue
-        path = (workspace / part).resolve()
-        if not path.is_relative_to(root) or path.relative_to(root).as_posix() not in pinned:
+    for part, path in command_scripts(parts, workspace):
+        inside = path is not None and path.is_relative_to(root)
+        if not inside or path.relative_to(root).as_posix() not in pinned:
             unsealed.append(part)
     return unsealed
 

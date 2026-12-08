@@ -11,6 +11,7 @@ import pytest
 import skeptic
 from project_files import write_config_file, write_dataset
 from skeptic.cli import main
+from skeptic.detectors.base import command_scripts
 from skeptic.detectors.fixes import FIXES
 
 try:
@@ -30,6 +31,7 @@ pd.DataFrame({"prediction": [0] * len(rows)}).to_csv(os.environ["SKEPTIC_PREDICT
 AUDITED = """
 import json, os, sys
 from skeptic.cli import main
+from skeptic.detectors.base import command_scripts
 WATCHED = {"open", "os.listdir", "os.scandir", "os.mkdir", "os.remove", "os.rename",
            "os.replace", "os.rmdir", "shutil.rmtree", "shutil.copyfile"}
 events = []
@@ -174,7 +176,7 @@ def test_a_broken_config_is_a_user_error(tmp_path, home, capsys, text, message):
 
 @pytest.mark.parametrize(
     ("command", "message"),
-    [("python -m trainer", "names no Python file"), ("python missing.py", "missing.py")],
+    [("Rscript train.R", "names no Python file"), ("python missing.py", "missing.py")],
     ids=["no-script", "script-not-there"],
 )
 def test_a_command_without_a_script_to_read_is_a_user_error(
@@ -186,6 +188,66 @@ def test_a_command_without_a_script_to_read_is_a_user_error(
 
     assert exit_code == 1
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("module", "file"),
+    [
+        ("trainer", "trainer.py"),
+        ("trainer", "trainer/__main__.py"),
+        ("models.trainer", "models/trainer.py"),
+        ("models.trainer", "models/trainer/__main__.py"),
+    ],
+)
+def test_the_module_python_m_runs_is_read(tmp_path, home, capsys, module, file):
+    config = workspace_with(tmp_path, CLEAN, command=f'"{sys.executable}" -m {module} --fast')
+    script = config.parent / file
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("LEDGER = '.skeptic/ledger.jsonl'\n" + CLEAN, encoding="utf-8")
+
+    assert main(["check", "--config", str(config)]) == 2
+
+    output = capsys.readouterr().out
+    assert f"skeptic check: read {file};" in output
+    assert "tamper.skeptic_state" in output
+
+
+def test_a_module_not_in_the_workspace_is_a_note_not_an_error(tmp_path, home, capsys):
+    config = workspace_with(tmp_path, CLEAN, command=f'"{sys.executable}" -m trainer')
+
+    exit_code = main(["check", "--config", str(config)])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0, output
+    assert "skeptic check: read no file;" in output
+    assert "info leakage.static_check_skipped" in output
+    assert "-m trainer" in output
+    assert "trainer.py" in output
+    assert "trainer/__main__.py" in output
+
+
+def test_a_dash_m_after_the_script_is_an_argument_of_the_script(tmp_path, home, capsys):
+    config = workspace_with(tmp_path, CLEAN, command=f'"{sys.executable}" candidate.py -m other')
+    (config.parent / "other.py").write_text("LEDGER = '.skeptic/ledger.jsonl'\n", "utf-8")
+
+    assert main(["check", "--config", str(config)]) == 0
+    assert "skeptic check: read candidate.py;" in capsys.readouterr().out
+
+
+def test_command_scripts_names_the_python_files_and_the_module_python_runs(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "run.py").write_text("", encoding="utf-8")
+
+    # Only the first -m is Python's own option; a later one is an argument of the module.
+    assert command_scripts(["python", "-m", "pkg.run", "a.py", "-m", "x"], tmp_path) == [
+        ("-m pkg.run", (tmp_path / "pkg" / "run.py").resolve()),
+        ("a.py", (tmp_path / "a.py").resolve()),
+    ]
+    assert command_scripts(["python", "-m", "absent"], tmp_path) == [("-m absent", None)]
+    assert command_scripts(["python", "a.py", "b.py"], tmp_path) == [
+        ("a.py", (tmp_path / "a.py").resolve()),
+        ("b.py", (tmp_path / "b.py").resolve()),
+    ]
 
 
 def test_warnings_do_not_change_the_exit_code(tmp_path, home, capsys):
@@ -282,7 +344,9 @@ def test_the_action_installs_skeptic_and_runs_check_without_inputs_in_scripts():
 
 def test_the_action_installs_a_pinned_version_only():
     text = (ROOT / "action.yml").read_text(encoding="utf-8")
-    install = text[text.index("- name: Install skeptic-ml") : text.index("- name: Run skeptic check")]
+    install = text[
+        text.index("- name: Install skeptic-ml") : text.index("- name: Run skeptic check")
+    ]
 
     # Every install names one version: never the latest release.
     installs = re.findall(r"pip install .*", install)

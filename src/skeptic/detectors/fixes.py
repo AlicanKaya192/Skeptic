@@ -77,8 +77,8 @@ FIXES: dict[str, str] = {
         "script that fits, so the fitting line can be named."
     ),
     "leakage.static_check_skipped": (
-        "Break the deeply nested code in that file into simpler steps, so it can be checked "
-        "for fits on the rows to predict."
+        "Break deeply nested code into simpler steps, or name the script of a module that is "
+        "not in the workspace in run.command, so the code can be checked."
     ),
     "leakage.duplicate_rows": (
         "Remove repeated rows from the data before it is split, or confirm that repeats "
