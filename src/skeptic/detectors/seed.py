@@ -3,6 +3,11 @@
 The best scored dev eval in the ledger is compared with the same candidate run under
 seeds it never saw. A claim above that spread, after several seeds were tried, is a
 warning; it is not blocking on its own, since many dev looks also inflate a score.
+
+The claim has to clear the upper quantile of the unseen seeds by one standard deviation of
+their scores as well: with a handful of seeds the quantile sits at about the highest score,
+and one more seed often lands a little above it by chance. The range would ask more the
+more seeds were run and rests on the two most extreme of them; the deviation uses them all.
 """
 
 from collections.abc import Callable
@@ -45,7 +50,7 @@ class SeedDetector:
             )
         ]
         upper = fresh.quantile(UPPER_QUANTILE)
-        if sign * best["score"] > upper:
+        if sign * best["score"] > upper + fresh.std:
             findings.append(
                 Finding(
                     code="seed.claim_above_fresh_seeds",

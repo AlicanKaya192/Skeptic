@@ -137,6 +137,29 @@ def test_claim_far_above_fresh_seeds_after_trying_many_seeds_is_a_warning():
     }
 
 
+def fresh_scores():
+    """What SeedSensitive scores on the dev rows under the seeds fixed_seeds gives."""
+    audit = context(SeedSensitive())
+    return [
+        audit.dev_score(SeedSensitive().predict(audit.train, audit.dev_features, seed))
+        for seed in fixed_seeds(5)
+    ]
+
+
+@pytest.mark.parametrize(("deviations_above", "warned"), [(0.1, False), (1.01, True)])
+def test_claim_must_clear_the_fresh_seeds_by_one_standard_deviation(deviations_above, warned):
+    scores = fresh_scores()
+    deviation = float(np.std(scores, ddof=1))
+    claim = max(scores) + deviations_above * deviation
+    ledger = evals((1, min(scores)), (2, claim))
+
+    findings = SeedDetector(fixed_seeds).check(context(SeedSensitive(), ledger=ledger))
+
+    assert deviation > 0
+    assert (("seed.claim_above_fresh_seeds", "warning") in codes(findings)) is warned
+    assert ("seed.many_seeds_tried", "info") in codes(findings)
+
+
 def test_single_seed_project_has_no_seed_finding():
     ledger = evals((0, 0.97))
 
