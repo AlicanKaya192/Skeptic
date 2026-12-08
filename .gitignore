@@ -9,3 +9,4 @@ dist/
 examples/*/*/.skeptic/
 examples/*/*/predictions.csv
 examples/*/*/skeptic-report.*
+.claude/worktrees/
