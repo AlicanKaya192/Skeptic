@@ -1,9 +1,12 @@
+import io
 import shutil
 import subprocess
+import sys
 import sysconfig
 import tomllib
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from project_files import (
@@ -13,6 +16,7 @@ from project_files import (
     write_config_file,
     write_dataset,
 )
+from skeptic import cli
 from skeptic.cli import main
 from skeptic.vault import read_manifest
 
@@ -167,3 +171,112 @@ def test_init_refuses_a_known_after_column_it_cannot_drop(tmp_path, home, capsys
     assert reason in error
     assert not (workspace / ".skeptic").exists()
     assert not home.exists()
+
+
+def add_dates(dataset: Path) -> Path:
+    frame = pd.read_csv(dataset)
+    frame.insert(0, "date", pd.date_range("2024-01-01", periods=len(frame)).strftime("%Y-%m-%d"))
+    frame.to_csv(dataset, index=False)
+    return dataset
+
+
+@pytest.fixture
+def dated(tmp_path):
+    """A project whose dataset has a date column that the split does not use."""
+    workspace = tmp_path / "project"
+    dataset = add_dates(write_dataset(tmp_path / "raw" / "data.csv"))
+    return workspace, write_config_file(workspace, dataset)
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    """A person at the terminal who answers the next question with ``answer``."""
+
+    def answer(text: str) -> None:
+        monkeypatch.setattr(cli, "_is_terminal", lambda: True)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+
+    return answer
+
+
+def test_dry_run_names_the_date_column_and_writes_nothing(tmp_path, home, dated, capsys):
+    workspace, config_path = dated
+
+    exit_code = main(["init", "--dry-run", "--config", str(config_path)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert 'split.time_column = "date"' in captured.err
+    assert "train 60, dev 20 (labels hidden), holdout 20" in captured.out
+    assert "nothing was written" in captured.out
+    assert not (workspace / ".skeptic").exists()
+    assert not home.exists()
+
+
+def test_dry_run_with_the_time_column_set_gives_no_warning(tmp_path, home, capsys):
+    workspace = tmp_path / "project"
+    dataset = add_dates(write_dataset(tmp_path / "raw" / "data.csv"))
+    config_path = write_config_file(workspace, dataset)
+    text = config_path.read_text(encoding="utf-8")
+    config_path.write_text(text.replace("[split]\n", '[split]\ntime_column = "date"\n'), "utf-8")
+
+    assert main(["init", "--dry-run", "--config", str(config_path)]) == 0
+
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_init_without_a_terminal_warns_before_it_seals(home, dated, capsys, monkeypatch):
+    workspace, config_path = dated
+    monkeypatch.setattr(cli, "_is_terminal", lambda: False)
+    monkeypatch.setattr(sys, "stderr", sys.stdout)  # one stream, so the order shows
+
+    exit_code = main(["init", "--config", str(config_path)])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert read_manifest(workspace).rows["holdout"] == 20
+    assert output.index("split.time_column") < output.index("Sealed")
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n", ""])
+def test_init_at_a_terminal_seals_nothing_unless_told_yes(home, dated, capsys, terminal, answer):
+    workspace, config_path = dated
+    terminal(answer)
+
+    exit_code = main(["init", "--config", str(config_path)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Seal anyway? [y/N]" in captured.out
+    assert "--dry-run" in captured.err
+    assert "split.time_column" in captured.err
+    assert not (workspace / ".skeptic").exists()
+    assert not home.exists()
+
+
+def test_init_at_a_terminal_seals_when_told_yes(home, dated, capsys, terminal):
+    workspace, config_path = dated
+    terminal("y\n")
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    assert read_manifest(workspace).rows["holdout"] == 20
+
+
+def test_init_at_a_terminal_asks_nothing_without_a_warning(tmp_path, home, capsys, terminal):
+    config_path = write_config_file(tmp_path / "project", write_dataset(tmp_path / "data.csv"))
+    terminal("")
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    assert "Seal anyway" not in capsys.readouterr().out
+
+
+def test_init_names_strong_columns_before_it_seals(tmp_path, home, capsys):
+    dataset = add_outcome_after(write_dataset(tmp_path / "raw" / "data.csv"))
+    config_path = write_config_file(tmp_path / "project", dataset)
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    output = capsys.readouterr().out
+    assert output.index("outcome_after (1.00)") < output.index("Sealed")

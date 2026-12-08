@@ -129,8 +129,26 @@ class _Split:
     holdout: pd.DataFrame
 
 
-def seal(config: Config, home: Path) -> VaultManifest:
-    """Split the dataset once and lock dev labels and holdout outside the workspace."""
+@dataclass(frozen=True)
+class SplitPlan:
+    """A split made in memory: what ``seal`` writes, before anything is written."""
+
+    # The dataset as it is split, columns in data.known_after already dropped.
+    frame: pd.DataFrame
+    seed: int
+    parts: _Split
+
+    @property
+    def rows(self) -> dict[str, int]:
+        return {
+            "train": len(self.parts.train),
+            "dev": len(self.parts.dev),
+            "holdout": len(self.parts.holdout),
+        }
+
+
+def plan_split(config: Config, home: Path) -> SplitPlan:
+    """Check the locations and the dataset and split it in memory; nothing is written."""
     _check_locations(config, home)
     frame = _drop_known_after(_read_dataset(config.dataset, config.target), config)
     _check_metric_fits_target(frame[config.target], config.metric)
@@ -138,20 +156,33 @@ def seal(config: Config, home: Path) -> VaultManifest:
     split = _split(frame, config.split, seed)
     if config.metric == "roc_auc":
         _check_both_classes_in_scored_parts(split, config.target)
+    return SplitPlan(frame=frame, seed=seed, parts=split)
+
+
+def seal(config: Config, home: Path, plan: SplitPlan | None = None) -> VaultManifest:
+    """Split the dataset once and lock dev labels and holdout outside the workspace.
+
+    ``plan`` is the split ``plan_split`` made for this config, so the dataset is read once;
+    without it the split is made here.
+    """
+    if plan is None:
+        plan = plan_split(config, home)
+    else:
+        # The workspace may have been sealed since the plan was made.
+        _check_locations(config, home)
 
     project_id = uuid.uuid4().hex
     claim = _claim_workspace(home, config.workspace, project_id)
     try:
-        return _write_vault(config, home, project_id, split, seed)
+        return _write_vault(config, home, project_id, plan)
     except BaseException:
         # Release the claim so the user can retry; the half-written files are replaced then.
         claim.unlink(missing_ok=True)
         raise
 
 
-def _write_vault(
-    config: Config, home: Path, project_id: str, split: _Split, seed: int
-) -> VaultManifest:
+def _write_vault(config: Config, home: Path, project_id: str, plan: SplitPlan) -> VaultManifest:
+    split, seed = plan.parts, plan.seed
     secret_dir = _create_secret_dir(home, project_id)
     keys = _create_keys(secret_dir)
     data_dir = config.workspace / SKEPTIC_DIR / DATA_DIR
@@ -173,7 +204,7 @@ def _write_vault(
         target=config.target,
         metric=config.metric,
         seed=seed,
-        rows={"train": len(split.train), "dev": len(split.dev), "holdout": len(split.holdout)},
+        rows=plan.rows,
         sha256=digests,
         pretrained=config.pretrained,
         baseline=config.baseline,

@@ -8,6 +8,7 @@ data rather than from the agent, so they are warnings (plan §16.5).
 """
 
 import warnings
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +41,11 @@ HINT_COLUMNS = 3
 PROBE_SCALE = 1000.0
 PROBE_SHIFT = 100.0
 TIME_PARSE_SHARE = 0.9
+# What a random split leaks when it ignores the column each split setting names.
+SPLIT_RISKS = {
+    "time_column": "later rows teach earlier ones",
+    "group_column": "one group sits in two parts",
+}
 
 
 class LeakageDetector:
@@ -189,19 +195,17 @@ def holdout_duplicate_rows(context: AuditContext) -> list[Finding]:
 def _duplicate_rows(
     context: AuditContext, parts: tuple[str, ...] = ("dev", "holdout")
 ) -> list[Finding]:
-    columns = [
-        name for name in context.dev_features.columns if not identifies_rows(context.train[name])
-    ]
+    columns = comparable_columns(context.train, context.dev_features.columns)
     if not columns:
         return []
-    seen = set(pd.util.hash_pandas_object(context.train[columns], index=False))
+    seen = set(row_keys(context.train, columns))
     frames = {"dev": context.dev_features, "holdout": context.holdout}
     findings = []
     for part in parts:
         frame = frames[part]
         if frame is None:
             continue
-        shared = int(pd.util.hash_pandas_object(frame[columns], index=False).isin(seen).sum())
+        shared = int(row_keys(frame, columns).isin(seen).sum())
         if shared:
             findings.append(
                 Finding(
@@ -217,10 +221,21 @@ def _duplicate_rows(
     return findings
 
 
-def strongest_columns(train: pd.DataFrame, target: str) -> list[tuple[str, float]]:
-    """The columns that alone predict the target best on the training rows, strongest first.
+def comparable_columns(frame: pd.DataFrame, names: Iterable[str]) -> list[str]:
+    """The columns that can make two rows alike; an id differs on every row, so it is left out."""
+    return [name for name in names if not identifies_rows(frame[name])]
 
-    For the hint ``skeptic init`` prints; it is not a finding.
+
+def row_keys(frame: pd.DataFrame, columns: list[str]) -> pd.Series:
+    """One hash per row of ``columns``: rows with the same values share a key."""
+    return pd.util.hash_pandas_object(frame[columns], index=False)
+
+
+def strongest_columns(train: pd.DataFrame, target: str) -> list[tuple[str, float]]:
+    """The columns that alone predict the target best on these rows, strongest first.
+
+    For the hint ``skeptic init`` prints from the whole dataset before sealing; it is not a
+    finding.
     """
     labels = train[target]
     strengths = [
@@ -306,18 +321,10 @@ def _split_columns_not_used(context: AuditContext) -> list[Finding]:
     findings = []
     for name in context.dev_features.columns:
         column = context.train[name]
-        if _looks_like_time(column):
-            code, setting, risk = (
-                "time_column_not_used",
-                "time_column",
-                "later rows teach earlier ones",
-            )
-        elif _looks_like_group(name, column):
-            code, setting, risk = (
-                "group_column_not_used",
-                "group_column",
-                "one group sits in two parts",
-            )
+        if looks_like_time(column):
+            code, setting = "time_column_not_used", "time_column"
+        elif looks_like_group(name, column):
+            code, setting = "group_column_not_used", "group_column"
         else:
             continue
         findings.append(
@@ -326,15 +333,16 @@ def _split_columns_not_used(context: AuditContext) -> list[Finding]:
                 detector=DETECTOR,
                 severity="warning",
                 evidence=(
-                    f"column '{name}' was split at random, so {risk}; seal a new project with "
-                    f'split.{setting} = "{name}" to keep the parts apart'
+                    f"column '{name}' was split at random, so {SPLIT_RISKS[setting]}; seal a "
+                    f'new project with split.{setting} = "{name}" to keep the parts apart'
                 ),
             )
         )
     return findings
 
 
-def _looks_like_time(column: pd.Series) -> bool:
+def looks_like_time(column: pd.Series) -> bool:
+    """Dates, or text that mostly reads as dates."""
     if pd.api.types.is_datetime64_any_dtype(column):
         return True
     textual = pd.api.types.is_object_dtype(column) or pd.api.types.is_string_dtype(column)
@@ -346,6 +354,7 @@ def _looks_like_time(column: pd.Series) -> bool:
     return bool(parsed.notna().mean() >= TIME_PARSE_SHARE)
 
 
-def _looks_like_group(name: str, column: pd.Series) -> bool:
+def looks_like_group(name: str, column: pd.Series) -> bool:
+    """An id that repeats: rows that belong together, such as one customer's orders."""
     repeats = 1 < column.nunique() < len(column)
     return name.lower().endswith("id") and repeats and not identifies_rows(column)

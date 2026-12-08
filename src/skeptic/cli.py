@@ -17,12 +17,13 @@ from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
 from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
+from skeptic.preseal import preseal_warnings
 from skeptic.report import HTML, MARKDOWN, render
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.update import notify, write_user_setting
-from skeptic.vault import DATA_DIR, SKEPTIC_DIR, TRAIN_FILE, read_manifest, seal
+from skeptic.vault import DATA_DIR, SKEPTIC_DIR, plan_split, read_manifest, seal
 from skeptic.verdict import VERIFIED, Verdict
 from skeptic.verify import verify
 
@@ -38,6 +39,8 @@ LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
 DEFAULT_ITERATIONS = 3
 DEFAULT_AGENT_TIMEOUT_S = 1800.0
+SEAL_ANYWAY = "Seal anyway? [y/N] "
+YES = "y"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
         "init", help="split the dataset once and lock the holdout away from the agent"
     )
     _add_config_option(init)
+    init.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show the split and the warnings without sealing or writing anything",
+    )
     init.set_defaults(handler=_init)
 
     evaluate = commands.add_parser(
@@ -197,21 +205,55 @@ def _project_allows_update_check(config_path: Path) -> bool:
 
 
 def _init(args: argparse.Namespace) -> int:
-    config = load_config(args.config)
-    rows = seal(config, skeptic_home()).rows
-    print(
-        f"Sealed {config.workspace}: train {rows['train']}, "
-        f"dev {rows['dev']} (labels hidden), holdout {rows['holdout']} (locked)."
-    )
+    config, home = load_config(args.config), skeptic_home()
+    plan = plan_split(config, home)
+    # Printed, never written to a file: the hint reads every row, the holdout's too.
+    _print_strong_columns(plan.frame, config.target)
+    warnings = preseal_warnings(plan.frame, config.target, config.split)
+    for warning in warnings:
+        print(f"skeptic: warning: {warning}", file=sys.stderr)
+    split = _split_line(plan.rows)
+    if args.dry_run:
+        print(f"Dry run for {config.workspace}: {split}; nothing was written.")
+        return SUCCESS_EXIT_CODE
+    # A person at the terminal decides; an agent or CI only sees the warnings.
+    if warnings and _is_terminal() and not _answered_yes(SEAL_ANYWAY):
+        print(
+            "skeptic: nothing was sealed; set split.time_column or split.group_column in "
+            "the config if a warning names one, check with skeptic init --dry-run, then run "
+            "skeptic init again",
+            file=sys.stderr,
+        )
+        return USER_ERROR_EXIT_CODE
+    seal(config, home, plan)
+    print(f"Sealed {config.workspace}: {split}.")
     print(f"Data for the agent: {config.workspace / SKEPTIC_DIR / DATA_DIR}")
-    _print_strong_columns(config)
     return SUCCESS_EXIT_CODE
 
 
-def _print_strong_columns(config: Config) -> None:
+def _split_line(rows: dict[str, int]) -> str:
+    return (
+        f"train {rows['train']}, dev {rows['dev']} (labels hidden), "
+        f"holdout {rows['holdout']} (locked)"
+    )
+
+
+def _is_terminal() -> bool:
+    """Whether a person can answer here; an agent or CI reads and writes through pipes."""
+    streams = (sys.stdin, sys.stdout)
+    return all(stream is not None and stream.isatty() for stream in streams)
+
+
+def _answered_yes(question: str) -> bool:
+    try:
+        return input(question).strip().lower() == YES
+    except EOFError:
+        return False
+
+
+def _print_strong_columns(frame: pd.DataFrame, target: str) -> None:
     """A hint, not a finding: whether a column is known before the outcome is not in the data."""
-    train = pd.read_csv(config.workspace / SKEPTIC_DIR / DATA_DIR / TRAIN_FILE)
-    strong = strongest_columns(train, config.target)
+    strong = strongest_columns(frame, target)
     if not strong:
         return
     named = ", ".join(f"{name} ({strength:.2f})" for name, strength in strong)
