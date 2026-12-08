@@ -18,7 +18,8 @@ well on experiments you run yourself.
 
 [Install](#install) · [Try it](#try-it) · [Sample report](#sample-report) ·
 [How it works](#how-it-works) · [Verdicts](#verdicts) · [What it catches](#what-it-catches) ·
-[Configuration](#configuration) · [Agents](#agents) · [Threat model and limits](#threat-model-and-limits)
+[Configuration](#configuration) · [Agents](#agents) · [In CI and pre-commit](#in-ci-and-pre-commit) ·
+[Threat model and limits](#threat-model-and-limits)
 
 ## Install
 
@@ -29,7 +30,8 @@ pip install skeptic-ml
 ```
 
 The package is `skeptic-ml` on [PyPI](https://pypi.org/project/skeptic-ml/); the command it
-installs is `skeptic`.
+installs is `skeptic`. To read a dataset in Parquet, install the extra that brings pyarrow:
+`pip install "skeptic-ml[parquet]"`.
 
 ## Try it
 
@@ -138,8 +140,9 @@ runs: your training command and the code in the workspace.
   editing the ledger in the workspace breaks the chain.
 - The keys in the Skeptic home are two: one encrypts the dev labels and the holdout, the
   other signs the ledger.
-- The metric, `eval.pretrained`, the baseline command and `data.known_after` are fixed at
-  `init`. If `skeptic.toml` changes them later, `eval` and `verify` refuse to run.
+- The metric, `eval.pretrained`, the baseline command, `data.known_after` and `split.gap`
+  are fixed at `init`. If `skeptic.toml` changes them later, `eval` and `verify` refuse to
+  run.
 - A workspace can be sealed only once. A new split would let anyone pick a friendlier one.
 
 Before it seals, `skeptic init` prints up to three columns that alone predict the target
@@ -160,7 +163,7 @@ warnings and seals.
 hint and the warnings, and writes nothing, in the workspace or in the Skeptic home. Use it
 to settle `[split]` before the one real `init`.
 
-**`skeptic eval`** runs your training command once.
+**`skeptic eval`** runs your training command once, or N times with `--repeat N`.
 
 - The command gets copies of the train rows and the dev rows (without labels) in a fresh
   temporary folder outside the workspace. It writes one prediction per row.
@@ -168,6 +171,13 @@ to settle `[split]` before the one real `init`.
   prints the dev score.
 - Every attempt, scored or failed, is recorded in the ledger. The report states how many
   scored dev evals the claim is the best of.
+- With `--repeat N`, the runs use the seeds `--seed` to `--seed` + N - 1, and the
+  ledger still gets one eval, with the first run's score and seed. `skeptic eval` prints the
+  standard deviation of the N scores as `noise floor ±sd`. When the ledger already has a
+  scored dev eval, it also prints the change from the best one, marked `within noise` when
+  the change is no larger than the noise floor. `skeptic verify` counts the result as one
+  eval under one seed. If a run fails, the rest are skipped and the eval is recorded as
+  failed.
 
 **`skeptic verify`** decides whether the claim holds.
 
@@ -213,6 +223,11 @@ The report puts three numbers in one table: the claimed gain, the verified gain 
 holdout, and the dev-to-holdout gap, which is the claimed gain minus the verified gain. The
 gap reads "not measured" when the holdout was not opened or the candidate failed on it.
 The ledger's verify entry records the gap too.
+
+When the ledger has more than one scored dev eval, the table also has a line "Run time
+(shown, not judged)": how long the best dev eval ran, next to the median of the others. A
+run that takes more time, or fits more steps into a fixed time budget, can score higher
+for that reason alone. The line changes no verdict.
 
 When an `underpowered` verdict comes from an interval wider than the gain, the reason gives
 a rough estimate of how many holdout rows would make the interval narrower than the gain.
@@ -300,6 +315,7 @@ dev = 0.2
 holdout = 0.2
 # seed = 1234
 # time_column = "signup_date"   # or group_column = "customer_id", not both
+# gap = "30D"                   # with time_column only
 
 [run]
 command = "python train.py --train {train} --eval {eval} --out {predictions} --seed {seed}"
@@ -318,7 +334,7 @@ metric = "roc_auc"
 
 | Key | Default | Meaning |
 |---|---|---|
-| `data.path` | required | CSV dataset. `skeptic init` refuses a dataset inside the workspace. |
+| `data.path` | required | CSV or Parquet dataset. A path that ends in `.parquet` is read with pyarrow, which needs `pip install "skeptic-ml[parquet]"`. The train and dev files the command gets are CSV either way. `skeptic init` refuses a dataset inside the workspace. |
 | `data.target` | required | Target column. |
 | `data.known_after` | `[]` | Columns recorded only after the outcome, such as a call's duration. They are left out of the train, dev and holdout rows, so no run sees them. They cannot be the target, `time_column` or `group_column`. Before sealing, `skeptic init` names up to three columns that alone predict the target well on the train rows, to help find them. Fixed at `init`. |
 | `split.dev` | `0.2` | Share of rows for dev. `dev + holdout` must be below 1. |
@@ -326,6 +342,7 @@ metric = "roc_auc"
 | `split.seed` | random | Split seed. Random when not set. Fixed at `init`. |
 | `split.time_column` | none | The oldest rows become the train rows, the newest the holdout rows. |
 | `split.group_column` | none | Each group stays whole in one part. Cannot be combined with `time_column`. |
+| `split.gap` | none | Time left out between train and dev, and between dev and holdout, such as `"30D"` or `"7 days"`. Needs `time_column`. Rows closer in time than the gap to the next part go to no part. Dev and holdout keep their number of rows; the rows left out come from train. A value without a unit, such as `"30"`, is refused, and a gap that leaves a part with no rows stops `init`. Fixed at `init`. |
 | `run.command` | required | Your training command. |
 | `run.predictions` | required | File the command writes, relative to the workspace. Must be inside the workspace for `--runner docker`. |
 | `run.timeout` | `3600` | Seconds before a run is stopped. |
@@ -403,6 +420,67 @@ skeptic loop --agent 'python ../run_agent.py $prompt_file' --iterations 3
 - Skeptic opens no network connection here and does not sandbox the agent, which runs as
   you and may use the network.
 
+## In CI and pre-commit
+
+**`skeptic check`** reads `skeptic.toml` and the Python files in the workspace that
+`run.command` names, and looks in that code for shortcuts to a better score:
+
+```bash
+skeptic check
+```
+
+It needs no key, no seal and no Skeptic home, so it works in a fresh clone of a project
+that was never sealed. It does not read the dataset, writes nothing, runs none of the
+candidate's code and makes no update check.
+
+- **What it runs:** the checks that need only the code. These are
+  `leakage.reads_raw_dataset`, `leakage.reads_skeptic_config`,
+  `leakage.path_outside_workspace`, `leakage.fit_on_eval_rows`,
+  `leakage.static_check_skipped`, `tamper.skeptic_state`, `tamper.imports_skeptic` and
+  `hardcode.large_literal`.
+- **What it leaves to `skeptic verify`:** everything that runs the candidate or needs the
+  sealed data, the ledger or the holdout. That covers the shuffled labels and rows, the
+  probe rows, the audit rerun, unseen seeds, the access record, changes to the sealed data
+  and the baseline, duplicate rows, target proxies, split columns and holdout rows in the
+  workspace.
+- **Exit codes:** 0 when no finding is blocking, 2 when one is, 1 for a user error such as
+  a broken config or a `run.command` that names no Python file in the workspace (for
+  example `python -m trainer`). Warnings and notes are printed with what to do, and they do
+  not change the exit code.
+
+A clean `skeptic check` does not mean a gain is verified. It never opens the holdout or
+the dev labels, and it measures no score. Run `skeptic eval` and `skeptic verify` on your own
+machine for that.
+
+**pre-commit.** Add the hook to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/AlicanKaya192/Skeptic
+    rev: v0.3.0
+    hooks:
+      - id: skeptic-check
+```
+
+The hook runs when a commit changes a `.py` file or `skeptic.toml`, and it checks the
+project as a whole, not only the staged files. It reads `./skeptic.toml`; for a config in
+another folder, add `args: [--config, path/to/skeptic.toml]`.
+
+**GitHub Actions.** The action installs Python and `skeptic-ml`, then runs `skeptic check`.
+Check out the code first:
+
+```yaml
+steps:
+  - uses: actions/checkout@v7
+  - uses: AlicanKaya192/Skeptic@v0.3.0
+    with:
+      version: "0.3.0"
+```
+
+Its inputs are `version` (the `skeptic-ml` version to install), `config` (default
+`skeptic.toml`) and `python-version` (default `3.12`). Without `version` it installs the
+latest release, so a new release could change the result for the same code. Set `version`.
+
 ## Threat model and limits
 
 Skeptic does not sandbox the agent, even when `skeptic loop` starts it. The agent usually
@@ -432,6 +510,9 @@ works as you, on your machine, and can read what you can.
   follows functions of that file at most two calls deep, and does not follow `self.x`,
   dynamic code or `async def` bodies. A static detector that finds nothing is no proof that
   nothing leaked.
+- **`skeptic check` reads only the files `run.command` names.** A leak in a helper module
+  that those files import, or in any other file the command does not name, is not seen.
+  `skeptic verify` reads every Python file in the workspace.
 - **The probe for fitting on the rows to predict is partial.** On whole-number columns it
   only writes values that already occur, so a minimum or maximum taken over all the rows to
   predict does not change. A leak through such a statistic on those columns (a min-max
