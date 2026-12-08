@@ -539,6 +539,9 @@ def _times(frame: pd.DataFrame, name: str) -> np.ndarray:
     try:
         times = pd.to_datetime(column, errors="raise")
     except (ValueError, TypeError) as error:
+        if _all_have_offsets(column):
+            # Different offsets, as across a summer time change: each value names one moment.
+            return pd.to_datetime(column, utc=True).dt.tz_localize(None).to_numpy()
         # pandas follows its first line with advice on its own arguments; it is left out.
         reason = str(error).partition("\n")[0]
         raise DatasetError(
@@ -555,6 +558,14 @@ def _times(frame: pd.DataFrame, name: str) -> np.ndarray:
             "fill in the times or drop those rows"
         )
     return times.to_numpy()
+
+
+_OFFSET = re.compile(r"(Z|[+-]\d{2}:?\d{2})$")
+
+
+def _all_have_offsets(column: pd.Series) -> bool:
+    """Whether every value is text that ends in a UTC offset, so none is ambiguous."""
+    return all(isinstance(value, str) and _OFFSET.search(value.strip()) for value in column)
 
 
 def _column(frame: pd.DataFrame, name: str) -> pd.Series:

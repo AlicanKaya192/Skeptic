@@ -135,6 +135,20 @@ def test_times_with_a_zone_are_split_in_utc(tmp_path):
     assert plan.rows == {"train": 120, "dev": 40, "holdout": 40}
 
 
+def test_times_with_different_offsets_are_split_in_utc(tmp_path):
+    # A summer time change gives two offsets; each value still names one moment.
+    days = pd.date_range("2025-03-01", periods=ROWS, freq="D", tz="Europe/Berlin")
+    berlin = [day.isoformat() for day in days]
+    assert {value[-6:] for value in berlin} == {"+01:00", "+02:00"}
+
+    plan = time_plan(tmp_path, berlin)
+
+    holdout = pd.to_datetime(plan.parts.holdout["day"], utc=True)
+    train = pd.to_datetime(plan.parts.train["day"], utc=True)
+    assert train.max() < holdout.min()
+    assert plan.rows == {"train": 120, "dev": 40, "holdout": 40}
+
+
 @pytest.mark.parametrize(
     ("values", "message"),
     [
