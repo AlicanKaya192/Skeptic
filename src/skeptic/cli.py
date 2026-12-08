@@ -9,19 +9,22 @@ from pathlib import Path
 import pandas as pd
 
 from skeptic import __version__
+from skeptic._text import counted
 from skeptic.agents.command import CommandAgent
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.demo import DEFAULT_DIR, run_demo
+from skeptic.detectors.fixes import FIXES
 from skeptic.detectors.leakage import strongest_columns
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, noise_floor, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
 from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
 from skeptic.preseal import preseal_warnings
-from skeptic.report import gain_line, write_reports
+from skeptic.report import SEVERITY_ORDER, gain_line, write_reports
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
+from skeptic.static_check import static_check
 from skeptic.update import notify, write_user_setting
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, plan_split, read_manifest, seal
 from skeptic.verdict import VERIFIED
@@ -88,6 +91,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config_option(check)
     _add_runner_option(check)
     check.set_defaults(handler=_verify)
+
+    static = commands.add_parser(
+        "check",
+        help="read the code the config's command names for shortcuts; no key, data or run "
+        "needed, for pre-commit and CI",
+    )
+    _add_config_option(static)
+    # Reads only the config and the code: no Skeptic home, so no update check either.
+    static.set_defaults(handler=_check, uses_home=False)
 
     instructions = commands.add_parser(
         "instructions", help="write the workspace rules for coding agents into AGENTS.md/CLAUDE.md"
@@ -193,8 +205,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     exit_code = _run(parser, args)
-    # A dry run writes nothing and the demo has a home of its own, so neither leaves the
-    # update check's record in the user's Skeptic home.
+    # A dry run and skeptic check write nothing and the demo has a home of its own, so none
+    # of them leaves the update check's record in the user's Skeptic home.
     if not getattr(args, "dry_run", False) and getattr(args, "uses_home", True):
         config_path = getattr(args, "config", Path(CONFIG_FILENAME))
         notify(__version__, skeptic_home(), _project_allows_update_check(config_path))
@@ -375,6 +387,28 @@ def _verify(args: argparse.Namespace) -> int:
     print(gain_line(verdict))
     print(f"report: {', '.join(str(path) for path in written)}")
     return SUCCESS_EXIT_CODE if verdict.status == VERIFIED else NOT_VERIFIED_EXIT_CODE
+
+
+def _check(args: argparse.Namespace) -> int:
+    result = static_check(load_config(args.config))
+    print(f"skeptic check: read {', '.join(result.files)}; no code was run")
+    findings = sorted(result.findings, key=lambda finding: SEVERITY_ORDER[finding.severity])
+    for finding in findings:
+        where = f" at {finding.location}" if finding.location else ""
+        print(f"{finding.severity} {finding.code}{where}")
+        print(f"  {finding.evidence}")
+        if finding.code in FIXES:
+            print(f"  what to do: {FIXES[finding.code]}")
+    counts = {
+        severity: sum(1 for finding in findings if finding.severity == severity)
+        for severity in SEVERITY_ORDER
+    }
+    print(
+        f"{counts['blocking']} blocking, {counted(counts['warning'], 'warning')}, "
+        f"{counted(counts['info'], 'note')}. A clean check is not a verified gain; "
+        "skeptic verify measures that."
+    )
+    return NOT_VERIFIED_EXIT_CODE if result.blocking else SUCCESS_EXIT_CODE
 
 
 def _set_update_check(args: argparse.Namespace) -> int:

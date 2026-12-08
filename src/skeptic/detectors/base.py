@@ -35,6 +35,16 @@ class Finding:
     location: str | None = None
 
 
+@dataclass(frozen=True)
+class SourceContext:
+    """What the checks that only read code need; an ``AuditContext`` carries the same."""
+
+    workspace: Path
+    sources: dict[str, str]
+    dataset: Path | None = None
+    command: str | None = None
+
+
 class Predictor(Protocol):
     """Runs the candidate's own command on the given rows and returns its predictions."""
 

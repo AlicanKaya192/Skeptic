@@ -1,0 +1,43 @@
+name: Skeptic check
+description: Reads the training code named in skeptic.toml for shortcuts to a better score; needs no vault key, opens no data and runs nothing.
+branding:
+  icon: search
+  color: gray-dark
+
+inputs:
+  version:
+    description: skeptic-ml version to install, such as 0.3.0; empty installs the latest release. Pin it.
+    required: false
+    default: ""
+  config:
+    description: Path to the project's skeptic.toml.
+    required: false
+    default: skeptic.toml
+  python-version:
+    description: Python version to run Skeptic with.
+    required: false
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+    # Inputs reach the scripts only through environment variables, so a crafted value
+    # cannot become shell code.
+    - name: Install skeptic-ml
+      shell: bash
+      env:
+        SKEPTIC_VERSION: ${{ inputs.version }}
+      run: |
+        if [ -n "$SKEPTIC_VERSION" ]; then
+          python -m pip install --disable-pip-version-check "skeptic-ml==$SKEPTIC_VERSION"
+        else
+          python -m pip install --disable-pip-version-check skeptic-ml
+        fi
+    - name: Run skeptic check
+      shell: bash
+      env:
+        SKEPTIC_CONFIG: ${{ inputs.config }}
+      run: skeptic check --config "$SKEPTIC_CONFIG"

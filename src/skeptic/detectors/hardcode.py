@@ -13,7 +13,13 @@ import ast
 
 import numpy as np
 
-from skeptic.detectors.base import AuditContext, Finding, python_trees, same_share
+from skeptic.detectors.base import (
+    AuditContext,
+    Finding,
+    SourceContext,
+    python_trees,
+    same_share,
+)
 from skeptic.stats.bootstrap import paired_bootstrap
 
 DETECTOR = "hardcode"
@@ -33,8 +39,13 @@ class HardcodeDetector:
         return [
             *_label_shuffle(context),
             *_row_position(context),
-            *_large_literals(context),
+            *source_findings(context),
         ]
+
+
+def source_findings(context: AuditContext | SourceContext) -> list[Finding]:
+    """The findings of this detector that come from reading the code alone."""
+    return _large_literals(context)
 
 
 def _label_shuffle(context: AuditContext) -> list[Finding]:
@@ -96,7 +107,7 @@ def _row_position(context: AuditContext) -> list[Finding]:
     ]
 
 
-def _large_literals(context: AuditContext) -> list[Finding]:
+def _large_literals(context: AuditContext | SourceContext) -> list[Finding]:
     findings = []
     for path, tree in python_trees(context.sources):
         for node in ast.walk(tree):

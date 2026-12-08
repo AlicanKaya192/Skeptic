@@ -4,7 +4,13 @@ import ast
 import hashlib
 
 from skeptic._text import counted
-from skeptic.detectors.base import AuditContext, Finding, python_trees, string_literals
+from skeptic.detectors.base import (
+    AuditContext,
+    Finding,
+    SourceContext,
+    python_trees,
+    string_literals,
+)
 from skeptic.metrics import METRICS
 from skeptic.vault import (
     DATA_DIR,
@@ -39,9 +45,13 @@ class TamperDetector:
             *_changed_sealed_data(context),
             *_recorded_access(context),
             *_audit_disagrees(context),
-            *_skeptic_state(context),
-            *_imports(context),
+            *source_findings(context),
         ]
+
+
+def source_findings(context: AuditContext | SourceContext) -> list[Finding]:
+    """The findings of this detector that come from reading the code alone."""
+    return [*_skeptic_state(context), *_imports(context)]
 
 
 def _recorded_access(context: AuditContext) -> list[Finding]:
@@ -147,7 +157,7 @@ def _changed_sealed_data(context: AuditContext) -> list[Finding]:
     return findings
 
 
-def _skeptic_state(context: AuditContext) -> list[Finding]:
+def _skeptic_state(context: AuditContext | SourceContext) -> list[Finding]:
     return [
         Finding(
             code="tamper.skeptic_state",
@@ -162,7 +172,7 @@ def _skeptic_state(context: AuditContext) -> list[Finding]:
     ]
 
 
-def _imports(context: AuditContext) -> list[Finding]:
+def _imports(context: AuditContext | SourceContext) -> list[Finding]:
     findings = []
     for path, tree in python_trees(context.sources):
         for node in ast.walk(tree):

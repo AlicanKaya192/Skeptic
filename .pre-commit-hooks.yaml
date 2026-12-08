@@ -1,0 +1,10 @@
+# skeptic check reads skeptic.toml and the Python files its run.command names, so a
+# commit that changes neither cannot change the result and skips the hook. It checks the
+# project as a whole rather than the staged files, so no file names are passed.
+- id: skeptic-check
+  name: skeptic check
+  description: Reads the training code named in skeptic.toml for shortcuts to a better score; needs no vault key, opens no data and runs nothing.
+  entry: skeptic check
+  language: python
+  pass_filenames: false
+  files: (\.py|(^|/)skeptic\.toml)$

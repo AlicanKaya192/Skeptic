@@ -20,6 +20,7 @@ from skeptic.config import CONFIG_FILENAME
 from skeptic.detectors.base import (
     AuditContext,
     Finding,
+    SourceContext,
     identifies_rows,
     same_share,
     string_literals,
@@ -58,8 +59,7 @@ class LeakageDetector:
 
     def check(self, context: AuditContext) -> list[Finding]:
         return [
-            *_raw_dataset_reads(context),
-            *_paths_out_of_bounds(context),
+            *source_findings(context),
             *_uses_eval_rows(context),
             *_duplicate_rows(context),
             *_target_proxies(context),
@@ -67,7 +67,12 @@ class LeakageDetector:
         ]
 
 
-def _raw_dataset_reads(context: AuditContext) -> list[Finding]:
+def source_findings(context: AuditContext | SourceContext) -> list[Finding]:
+    """The findings of this detector that come from reading the code alone."""
+    return [*_raw_dataset_reads(context), *_paths_out_of_bounds(context)]
+
+
+def _raw_dataset_reads(context: AuditContext | SourceContext) -> list[Finding]:
     if context.dataset is None:
         return []
     dataset = context.dataset.resolve()
@@ -84,7 +89,7 @@ def _raw_dataset_reads(context: AuditContext) -> list[Finding]:
     ]
 
 
-def _paths_out_of_bounds(context: AuditContext) -> list[Finding]:
+def _paths_out_of_bounds(context: AuditContext | SourceContext) -> list[Finding]:
     """Skeptic's config names the raw data; a path leaving the workspace may reach it too."""
     findings = []
     for path, line, text in string_literals(context.sources):
@@ -106,7 +111,7 @@ def _paths_out_of_bounds(context: AuditContext) -> list[Finding]:
     return findings
 
 
-def _leaves_workspace(text: str, context: AuditContext) -> bool:
+def _leaves_workspace(text: str, context: AuditContext | SourceContext) -> bool:
     if not text.startswith("..") or "\n" in text:
         return False
     target = (context.workspace / text).resolve()
