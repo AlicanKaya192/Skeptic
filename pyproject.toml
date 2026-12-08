@@ -25,6 +25,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=9", "ruff>=0.17"]
+# Reads a dataset in Parquet; the parts given to the agent stay CSV.
+parquet = ["pyarrow>=16"]
 
 [project.scripts]
 skeptic = "skeptic.cli:main"

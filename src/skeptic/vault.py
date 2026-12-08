@@ -37,6 +37,8 @@ DATA_DIR = "data"
 TRAIN_FILE = "train.csv"
 DEV_FEATURES_FILE = "dev_features.csv"
 MANIFEST_FILE = "manifest.json"
+PARQUET_SUFFIX = ".parquet"
+PARQUET_EXTRA = "skeptic-ml[parquet]"
 LEDGER_FILE = "ledger.jsonl"
 
 PROJECTS_DIR = "projects"
@@ -414,13 +416,30 @@ def _check_both_classes_in_scored_parts(split: _Split, target: str) -> None:
 def _read_dataset(path: Path, target: str) -> pd.DataFrame:
     if not path.is_file():
         raise DatasetError(f"dataset {path} not found")
-    try:
-        frame = pd.read_csv(path)
-    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
-        raise DatasetError(f"cannot read dataset {path}: {error}") from None
+    if path.suffix.lower() == PARQUET_SUFFIX:
+        frame = _read_parquet(path)
+    else:
+        try:
+            frame = pd.read_csv(path)
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
+            raise DatasetError(f"cannot read dataset {path}: {error}") from None
     if target not in frame.columns:
         raise DatasetError(f"target column '{target}' not found in {path}")
     return frame
+
+
+def _read_parquet(path: Path) -> pd.DataFrame:
+    try:
+        return pd.read_parquet(path)
+    except ImportError:
+        # pyarrow comes with an optional extra, so a CSV-only install stays small.
+        raise DatasetError(
+            f"reading the Parquet dataset {path} needs pyarrow; "
+            f'install it with: pip install "{PARQUET_EXTRA}"'
+        ) from None
+    except (ValueError, OSError) as error:
+        # pyarrow reports a damaged file as ArrowInvalid, a ValueError, or as an OSError.
+        raise DatasetError(f"cannot read dataset {path}: {error}") from None
 
 
 def _drop_known_after(frame: pd.DataFrame, config: Config) -> pd.DataFrame:

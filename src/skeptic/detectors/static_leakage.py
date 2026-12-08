@@ -21,9 +21,10 @@ Rows are traced from where the code reads them:
 - ``sys.argv[i]``, where ``i`` is the placeholder's position after the script in
   ``run.command``;
 
-and on through CSV readers (``pd.read_csv`` and the like), assignments, column selection,
-``.values``, ``.to_numpy()``, ``.drop()``, ``.copy()``, ``.fillna()``, ``.astype()``.
-``pd.concat``, ``np.concatenate`` and ``np.vstack`` of training and predicted rows mix them.
+and on through readers (``pd.read_csv``, ``pd.read_parquet`` and the like), assignments,
+column selection, ``.values``, ``.to_numpy()``, ``.drop()``, ``.copy()``, ``.fillna()``,
+``.astype()``. ``pd.concat``, ``np.concatenate`` and ``np.vstack`` of training and predicted
+rows mix them.
 
 Each function of the file is read once per call depth, with its parameters and the
 module-level names it uses left open; a call fills them in with what they hold at that
@@ -68,8 +69,9 @@ NUMPY_STATISTICS = frozenset(
 # These take the quantile before the axis.
 QUANTILES = frozenset({"quantile", "percentile", "nanquantile", "nanpercentile"})
 NUMPY_NAMES = frozenset({"np", "numpy"})
-# Skeptic hands over CSV files, so these are the calls that turn a path into rows.
-READERS = frozenset({"read_csv", "read_table", "loadtxt", "genfromtxt"})
+# Calls that turn a path into rows: Skeptic hands over CSV files, but a candidate may still
+# read a Parquet copy of them.
+READERS = frozenset({"read_csv", "read_table", "read_parquet", "loadtxt", "genfromtxt"})
 COMBINERS = frozenset({"concat", "concatenate", "vstack"})
 KEEPING_METHODS = frozenset({"to_numpy", "drop", "copy", "fillna", "astype"})
 KEEPING_ATTRIBUTES = frozenset({"values", "loc", "iloc", "T"})
