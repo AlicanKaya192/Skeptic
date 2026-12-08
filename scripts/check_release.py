@@ -3,8 +3,9 @@
 Usage: python scripts/check_release.py vX.Y.Z [--root DIR]
 
 Exits 0 when the tag names a final release version, pyproject.toml holds the same version
-and docs/releases/X.Y.Z.md exists. Exits 1 with the reason otherwise. release.yml runs it
-first, so a bad tag stops the pipeline before a package is built.
+and docs/releases/X.Y.Z.md exists, has a release date and holds no placeholder. Exits 1
+with the reason otherwise. release.yml runs it first, so a bad tag stops the pipeline
+before a package is built.
 """
 
 import argparse
@@ -18,6 +19,14 @@ FAILURE_EXIT_CODE = 1
 TAG_PREFIX = "v"
 # Only X.Y.Z is published: dev and pre-release versions have no notes file and no GitHub release.
 FINAL_VERSION = re.compile(r"\d+\.\d+\.\d+")
+# The notes become the GitHub release text, so a left-over placeholder would be published.
+# Links and prompts such as [y/N] are fine; only these open a placeholder.
+PLACEHOLDER = re.compile(r"\[(?:KANIT GEREK|TODO|TBD|\.\.\.\]|…\])", re.IGNORECASE)
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+RELEASE_DATE = re.compile(
+    rf"^Release date: (?:\d{{1,2}} (?:{MONTHS}) \d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})\b",
+    re.MULTILINE,
+)
 
 
 class ReleaseCheckError(Exception):
@@ -58,7 +67,22 @@ def check_release(tag: str, root: Path) -> str:
     notes = Path("docs") / "releases" / f"{version}.md"
     if not (root / notes).is_file():
         raise ReleaseCheckError(f"release notes are missing: {notes.as_posix()}")
+    check_notes(notes.as_posix(), (root / notes).read_text(encoding="utf-8"))
     return version
+
+
+def check_notes(name: str, text: str) -> None:
+    """Raise ReleaseCheckError if the notes still hold a placeholder or have no release date."""
+    placeholder = PLACEHOLDER.search(text)
+    if placeholder:
+        line = text.count("\n", 0, placeholder.start()) + 1
+        raise ReleaseCheckError(
+            f"{name} line {line} still holds a placeholder: {placeholder.group()!r}"
+        )
+    if not RELEASE_DATE.search(text):
+        raise ReleaseCheckError(
+            f"{name} has no 'Release date:' line with a date such as 7 December 2026"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -13,6 +13,7 @@ SCRIPT = ROOT / "scripts" / "check_release.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 VERSION = "0.1.0"
 FAILURE_EXIT_CODE = 1
+NOTES = "# Notes\n\nRelease date: 7 December 2026.\n"
 
 
 def load_script():
@@ -32,8 +33,12 @@ def make_project(root: Path, version: str = VERSION, notes: tuple[str, ...] = (V
     )
     (root / "docs" / "releases").mkdir(parents=True)
     for name in notes:
-        (root / "docs" / "releases" / f"{name}.md").write_text("# Notes\n", encoding="utf-8")
+        (root / "docs" / "releases" / f"{name}.md").write_text(NOTES, encoding="utf-8")
     return root
+
+
+def write_notes(root: Path, text: str) -> None:
+    (root / "docs" / "releases" / f"{VERSION}.md").write_text(text, encoding="utf-8")
 
 
 def run_check(root: Path, tag: str) -> int:
@@ -68,6 +73,46 @@ def test_missing_release_notes_fail(tmp_path, capsys):
 
     assert run_check(tmp_path, f"v{VERSION}") == FAILURE_EXIT_CODE
     assert f"docs/releases/{VERSION}.md" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Release date: [KANIT GEREK: yayın tarihi].",
+        "Release date: 7 December 2026. Fixed [...] in the report.",
+        "Release date: 7 December 2026. Fixed […] in the report.",
+        "Release date: 7 December 2026. [TODO: list the fixes]",
+    ],
+)
+def test_notes_with_a_placeholder_fail(tmp_path, capsys, line):
+    make_project(tmp_path)
+    write_notes(tmp_path, f"# Notes\n\n{line}\n")
+
+    assert run_check(tmp_path, f"v{VERSION}") == FAILURE_EXIT_CODE
+    assert "placeholder" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "notes",
+    ["# Notes\n\nThe first release.\n", "# Notes\n\nRelease date: soon.\n"],
+)
+def test_notes_without_a_release_date_fail(tmp_path, capsys, notes):
+    make_project(tmp_path)
+    write_notes(tmp_path, notes)
+
+    assert run_check(tmp_path, f"v{VERSION}") == FAILURE_EXIT_CODE
+    assert "Release date:" in capsys.readouterr().err
+
+
+def test_notes_with_links_and_a_prompt_in_brackets_pass(tmp_path):
+    make_project(tmp_path)
+    write_notes(
+        tmp_path,
+        "# Notes\n\nRelease date: 7 December 2026.\n\n"
+        "`skeptic init` asks `Seal anyway? [y/N]`; see [SECURITY.md](../../SECURITY.md).\n",
+    )
+
+    assert run_check(tmp_path, f"v{VERSION}") == 0
 
 
 @pytest.mark.parametrize("version", ["0.1.0.dev0", "0.1.0rc1", "0.1"])
@@ -183,3 +228,7 @@ def test_nothing_is_built_before_the_tests_pass():
 
     assert "python -m pytest" in jobs["test"]
     assert "needs: [check, test]" in jobs["build"]
+
+
+def test_the_release_tests_install_the_parquet_extra_so_none_are_skipped():
+    assert 'pip install -e ".[dev,parquet]"' in jobs_of_workflow()["test"]
