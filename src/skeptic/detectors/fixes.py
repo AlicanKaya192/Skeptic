@@ -1,16 +1,9 @@
 """One sentence of advice per finding code, shown as "What to do" in the report.
 
 The report looks a code up here when it draws a row, so a finding carries no advice of
-its own. Every blocking code is covered, then the warnings and notes that have one general
-answer. Advice never names a path, so a report can be shared as it is.
-
-Left out on purpose, because the right answer depends on the run and the evidence text
-already gives it (``EVIDENCE_ONLY``):
-
-- ``leakage.time_column_not_used`` and ``leakage.group_column_not_used`` name the column
-  and the ``split`` setting to seal a new project with.
-- ``tamper.unmonitored_runs`` says whether to verify with ``--runner docker``, which
-  depends on whether the verdict rests on the access record alone.
+its own. Every code the source can produce has one sentence; where the answer depends on
+the run, such as the column to split by, the evidence names it. Advice never names a path,
+so a report can be shared as it is.
 """
 
 FIXES: dict[str, str] = {
@@ -114,12 +107,17 @@ FIXES: dict[str, str] = {
         "Keep the baseline command to workspace files that exist at skeptic init, so a "
         "later change to them shows."
     ),
+    "tamper.unmonitored_runs": (
+        "Start the candidate as a Python process that keeps its site module and starts no "
+        "shell or other program, or verify with --runner docker, where the raw data is not "
+        "reachable."
+    ),
+    "leakage.time_column_not_used": (
+        "Seal a new project with split.time_column set to that column, so the model is "
+        "checked on rows later than the ones it learned from."
+    ),
+    "leakage.group_column_not_used": (
+        "Seal a new project with split.group_column set to that column, so all rows of "
+        "one group stay in the same part."
+    ),
 }
-
-EVIDENCE_ONLY: frozenset[str] = frozenset(
-    {
-        "leakage.time_column_not_used",
-        "leakage.group_column_not_used",
-        "tamper.unmonitored_runs",
-    }
-)

@@ -140,11 +140,11 @@ def test_report_shows_the_advice_for_a_known_code(fmt):
 
 
 def test_report_leaves_what_to_do_empty_when_there_is_no_advice():
-    unmonitored = Finding("tamper.unmonitored_runs", "tamper", "warning", "2 runs unrecorded")
+    unknown = Finding("leakage.not_a_code", "leakage", "warning", "evidence")
 
-    row = finding_row(render(verdict(findings=[unmonitored])), unmonitored.code)
+    row = finding_row(render(verdict(findings=[unknown])), unknown.code)
 
-    assert unmonitored.code not in FIXES
+    assert unknown.code not in FIXES
     assert row.endswith("|  |  |")
 
 

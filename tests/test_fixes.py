@@ -3,8 +3,10 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 import skeptic
-from skeptic.detectors.fixes import EVIDENCE_ONLY, FIXES
+from skeptic.detectors.fixes import FIXES
 from skeptic.verdict import NOT_VERIFIED
 from skeptic.verify import _record
 from test_verdict import verdict
@@ -91,26 +93,23 @@ def test_the_scan_finds_plain_and_built_up_codes():
     assert "seed.many_seeds_tried" in every
 
 
-def test_every_advice_is_for_a_code_the_source_produces():
+def test_every_code_the_source_produces_has_advice_and_no_other_code_does():
     every, _ = produced_codes()
 
-    assert set(FIXES) <= every
-    assert every >= EVIDENCE_ONLY
+    assert every - set(FIXES) == set(), "codes without advice"
+    assert set(FIXES) - every == set(), "advice for codes the source never produces"
 
 
-def test_every_blocking_code_has_advice_or_says_its_evidence_does():
-    _, blocking = produced_codes()
-
-    assert blocking <= set(FIXES) | EVIDENCE_ONLY
-    assert not set(FIXES) & EVIDENCE_ONLY
-
-
-def test_context_dependent_advice_stays_in_the_evidence():
-    assert {
-        "tamper.unmonitored_runs",
-        "leakage.time_column_not_used",
-        "leakage.group_column_not_used",
-    } <= EVIDENCE_ONLY
+@pytest.mark.parametrize(
+    ("code", "setting"),
+    [
+        ("leakage.time_column_not_used", "split.time_column"),
+        ("leakage.group_column_not_used", "split.group_column"),
+    ],
+)
+def test_split_column_advice_names_the_setting_to_seal_with(code, setting):
+    assert setting in FIXES[code]
+    assert "seal a new project" in FIXES[code].lower()
 
 
 def test_advice_is_one_plain_sentence_without_paths_or_names():
