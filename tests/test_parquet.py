@@ -1,6 +1,5 @@
 """A dataset in Parquet: read with pyarrow, from the optional skeptic-ml[parquet] extra."""
 
-import sys
 
 import pandas as pd
 import pytest
@@ -25,9 +24,19 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def no_parquet_engine(monkeypatch):
-    """pandas finds neither pyarrow nor fastparquet, as when the extra is not installed."""
-    for name in ("pyarrow", "fastparquet"):
-        monkeypatch.setitem(sys.modules, name, None)
+    """``pd.read_parquet`` fails as pandas does when neither pyarrow nor fastparquet is there.
+
+    Blocking the pyarrow import itself would also break ``pd.read_csv`` wherever pyarrow is
+    installed, since pandas reads strings with it; only the Parquet reader is replaced here.
+    """
+
+    def read_parquet(*args, **kwargs):
+        raise ImportError(
+            "Unable to find a usable engine; tried using: 'pyarrow', 'fastparquet'. "
+            "A suitable version of pyarrow or fastparquet is required for parquet support."
+        )
+
+    monkeypatch.setattr(pd, "read_parquet", read_parquet)
 
 
 @pytest.fixture
