@@ -444,9 +444,11 @@ candidate's code and makes no update check.
   and the baseline, duplicate rows, target proxies, split columns and holdout rows in the
   workspace.
 - **Exit codes:** 0 when no finding is blocking, 2 when one is, 1 for a user error such as
-  a broken config or a `run.command` that names no Python file in the workspace (for
-  example `python -m trainer`). Warnings and notes are printed with what to do, and they do
-  not change the exit code.
+  a broken config. Warnings and notes are printed with what to do, and they do not change
+  the exit code.
+- **Which files:** the scripts `run.command` names, and for `python -m name` the file
+  `name.py` or `name/__main__.py` in the workspace. When it finds none, it reads nothing,
+  says so in a note and exits 0.
 
 A clean `skeptic check` does not mean a gain is verified. It never opens the holdout or
 the dev labels, and it measures no score. Run `skeptic eval` and `skeptic verify` on your own
@@ -473,13 +475,13 @@ Check out the code first:
 steps:
   - uses: actions/checkout@v7
   - uses: AlicanKaya192/Skeptic@v0.3.0
-    with:
-      version: "0.3.0"
 ```
 
 Its inputs are `version` (the `skeptic-ml` version to install), `config` (default
 `skeptic.toml`) and `python-version` (default `3.12`). Without `version` it installs the
-latest release, so a new release could change the result for the same code. Set `version`.
+release named by the tag after `@`, so `@v0.3.0` installs `skeptic-ml` 0.3.0 and a new
+release cannot change the result for the same code. Used with a branch or a commit instead
+of a tag, it needs `version` and stops without it.
 
 ## Threat model and limits
 
