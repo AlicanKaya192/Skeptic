@@ -1,6 +1,5 @@
 """A dataset in Parquet: read with pyarrow, from the optional skeptic-ml[parquet] extra."""
 
-
 import pandas as pd
 import pytest
 
