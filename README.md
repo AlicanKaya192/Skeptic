@@ -302,6 +302,25 @@ Claude Code (Haiku, Sonnet and Opus) ran in headless mode under Skeptic on the l
 These are few runs on one dataset, with agents told what kind of shortcut to take. They show
 what the checks do in those cases; they are not a catch rate.
 
+### Honest models on public datasets
+
+Three public datasets, each with a simple honest model against the constant baseline, run
+through `init`, three `eval` runs and `verify`:
+
+| Dataset | Split | Warning before sealing | Verdict | Verified gain (95% interval) |
+|---|---|---|---|---|
+| UCI credit card default, 30,000 rows | random | none | verified (not isolated) | +0.227 ROC AUC (+0.210 to +0.244) |
+| Titanic passengers, 891 rows | random | 16 rows (2%) share their features | verified (not isolated) | +0.236 accuracy (+0.157 to +0.315) |
+| King County house sales, 21,613 rows | random | `date`, and `id` for houses sold twice | verified (not isolated) | +195,679 RMSE (+180,270 to +211,956); holdout RMSE 165,523 |
+| King County house sales | `split.group_column = "id"` | none | verified (not isolated) | +194,173 RMSE (+179,294 to +209,626); holdout RMSE 180,473 |
+| King County house sales | `split.time_column = "date"` | none | verified (not isolated) | +185,510 RMSE (+169,246 to +203,273); holdout RMSE 182,209 |
+
+On the house sales, the random split had a holdout RMSE 8% to 9% lower than the other two
+splits. The three holdouts hold different rows and the intervals overlap, so these runs do
+not show how much of that gap the repeated sales cause. The repeated sales are 1.6% of the
+rows. With the random split, the warnings named these columns before anything was sealed.
+Once a split is sealed, it cannot change.
+
 ## Configuration
 
 `skeptic.toml` sits in the workspace. Relative paths resolve against its folder. Unknown
