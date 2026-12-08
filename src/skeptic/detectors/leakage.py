@@ -36,6 +36,9 @@ PROXY_LIMIT = 0.99
 # after the outcome; honest columns in the demo data stay below 0.77.
 STATUS_PROXY_LIMIT = 0.85
 STATUS_VALUES = 20
+# A column is scored on the training rows where it is known; on fewer rows than this a
+# column can sort the target by chance, so it gets no strength.
+MIN_KNOWN_ROWS = 20
 # skeptic init names at most this many columns at least this strong, so the user can check
 # whether any of them is recorded after the outcome.
 HINT_STRENGTH = 0.70
@@ -261,14 +264,23 @@ def strongest_columns(train: pd.DataFrame, target: str) -> list[tuple[str, float
 
 
 def _column_strength(column: pd.Series, labels: pd.Series) -> float | None:
-    """How well one column alone predicts the target; None for ids, constants and free text."""
-    if identifies_rows(column) or column.nunique() < 2:
+    """How well one column alone predicts the target on the rows where both are known.
+
+    None for ids, constants, free text and columns known on too few rows.
+    """
+    if identifies_rows(column):
+        return None
+    known = column.notna() & labels.notna()
+    column, labels = column[known], labels[known]
+    if len(column) < MIN_KNOWN_ROWS or column.nunique() < 2:
         return None
     if pd.api.types.is_numeric_dtype(column):
-        return _strength(column.to_numpy(dtype=float), labels.to_numpy())
-    if column.nunique() <= STATUS_VALUES:
-        return _status_strength(column, labels)
-    return None
+        strength = _strength(column.to_numpy(dtype=float), labels.to_numpy())
+    elif column.nunique() <= STATUS_VALUES:
+        strength = _status_strength(column, labels)
+    else:
+        return None
+    return strength if strength is not None and np.isfinite(strength) else None
 
 
 def _target_proxies(context: AuditContext) -> list[Finding]:

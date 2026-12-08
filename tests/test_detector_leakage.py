@@ -109,6 +109,46 @@ def test_weak_text_column_is_not_a_proxy():
     assert "leakage.target_proxy" not in {finding.code for finding in findings}
 
 
+def with_gaps(values, rng, share=0.2):
+    """``values`` as floats with ``share`` of them missing, like an age nobody recorded."""
+    values = np.asarray(values, dtype=float)
+    return np.where(rng.random(len(values)) < share, np.nan, values)
+
+
+def test_unrelated_column_with_missing_values_is_not_a_proxy():
+    data, rng = churn_data(), np.random.default_rng(4)
+    for part in data.values():
+        part.insert(1, "age", with_gaps(rng.integers(1, 80, len(part)), rng))
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    assert "leakage.target_proxy" not in {finding.code for finding in findings}
+
+
+def test_column_derived_from_the_target_is_a_proxy_even_with_missing_values():
+    data, rng = churn_data(), np.random.default_rng(4)
+    for part in data.values():
+        status = part[TARGET] * 10 + np.linspace(0, 1, len(part))
+        part.insert(1, "status_code", with_gaps(status, rng))
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    [proxy] = [finding for finding in findings if finding.code == "leakage.target_proxy"]
+    assert "status_code" in proxy.evidence
+    assert "nan" not in proxy.evidence
+
+
+def test_column_known_on_too_few_rows_has_no_strength():
+    data = churn_data()
+    for part in data.values():
+        part.insert(1, "rare", np.nan)
+        part.loc[:3, "rare"] = part.loc[:3, TARGET]
+
+    findings = LeakageDetector().check(context(Honest(), data))
+
+    assert "leakage.target_proxy" not in {finding.code for finding in findings}
+
+
 def test_reading_skeptic_toml_or_leaving_the_workspace_is_a_warning(tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -233,3 +273,19 @@ def test_init_hint_ranks_the_three_strongest_columns_and_skips_ids():
         ("most", 0.9),
         ("many", 0.8),
     ]
+
+
+def test_init_hint_scores_a_column_with_gaps_on_its_known_rows():
+    rng = np.random.default_rng(5)
+    labels = np.arange(200) % 2
+    train = pd.DataFrame(
+        {
+            "noise": with_gaps(rng.random(200), rng),
+            "perfect": with_gaps(labels, rng),
+            TARGET: labels,
+        }
+    )
+
+    strongest = strongest_columns(train, TARGET)
+
+    assert [(name, round(strength, 2)) for name, strength in strongest] == [("perfect", 1.0)]
