@@ -199,4 +199,4 @@ def test_iterations_and_timeout_must_be_positive(tmp_path, option, capsys):
     with pytest.raises(SystemExit) as exit_info:
         main(["loop", "--agent", "agent", *option])
 
-    assert exit_info.value.code == 2
+    assert exit_info.value.code == 1

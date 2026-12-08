@@ -144,6 +144,9 @@ def _optional_path(workspace: Path, value: str | None) -> Path | None:
 
 
 def _read_toml(path: Path) -> dict[str, object]:
+    # Opening a folder fails with "Permission denied" on Windows, which hides the mistake.
+    if path.is_dir():
+        raise ConfigError(f"{path} is a folder; give the path to {CONFIG_FILENAME}")
     try:
         with path.open("rb") as file:
             return tomllib.load(file)

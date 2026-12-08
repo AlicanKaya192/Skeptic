@@ -5,6 +5,7 @@ import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 import pandas as pd
 
@@ -43,8 +44,16 @@ SEAL_ANYWAY = "Seal anyway? [y/N] "
 YES = ("y", "yes")
 
 
+class _Parser(argparse.ArgumentParser):
+    """Exits 1 on a usage error, as on any user error: 2 says a claim was not verified."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(USER_ERROR_EXIT_CODE, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="skeptic",
         description="Verify the gains your ML agent claims.",
     )
@@ -54,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     commands = parser.add_subparsers(dest="command")
-    init = commands.add_parser(
-        "init", help="split the dataset once and lock the holdout away from the agent"
+    init = _add_command(
+        commands, "init", "split the dataset once and lock the holdout away from the agent"
     )
     _add_config_option(init)
     init.add_argument(
@@ -65,8 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.set_defaults(handler=_init)
 
-    evaluate = commands.add_parser(
-        "eval", help="run the training command and score it on the hidden dev labels"
+    evaluate = _add_command(
+        commands, "eval", "run the training command and score it on the hidden dev labels"
     )
     _add_config_option(evaluate)
     evaluate.add_argument(
@@ -85,24 +94,27 @@ def build_parser() -> argparse.ArgumentParser:
     _add_runner_option(evaluate)
     evaluate.set_defaults(handler=_eval)
 
-    check = commands.add_parser(
-        "verify", help="open the holdout once and say whether the claimed gain holds"
+    check = _add_command(
+        commands, "verify", "open the holdout once and say whether the claimed gain holds"
     )
     _add_config_option(check)
     _add_runner_option(check)
     check.set_defaults(handler=_verify)
 
-    static = commands.add_parser(
+    static = _add_command(
+        commands,
         "check",
-        help="read the code the config's command names for shortcuts; no key, data or run "
+        "read the code the config's command names for shortcuts; no key, data or run "
         "needed, for pre-commit and CI",
     )
     _add_config_option(static)
     # Reads only the config and the code: no Skeptic home, so no update check either.
     static.set_defaults(handler=_check, uses_home=False)
 
-    instructions = commands.add_parser(
-        "instructions", help="write the workspace rules for coding agents into AGENTS.md/CLAUDE.md"
+    instructions = _add_command(
+        commands,
+        "instructions",
+        "write the workspace rules for coding agents into AGENTS.md/CLAUDE.md",
     )
     _add_config_option(instructions)
     instructions.add_argument(
@@ -113,8 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     instructions.set_defaults(handler=_instructions)
 
-    loop = commands.add_parser(
-        "loop", help="let a coding agent change the code, then eval each change"
+    loop = _add_command(
+        commands, "loop", "let a coding agent change the code, then eval each change"
     )
     loop.add_argument(
         "--agent",
@@ -146,16 +158,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_runner_option(loop)
     loop.set_defaults(handler=_loop)
 
-    settings = commands.add_parser("config", help="change your Skeptic settings")
+    settings = _add_command(commands, "config", "change your Skeptic settings")
     setting = settings.add_subparsers(dest="setting", required=True)
-    update_check = setting.add_parser(
-        "update-check", help="turn the daily check for a newer version on PyPI on or off"
+    update_check = _add_command(
+        setting, "update-check", "turn the daily check for a newer version on PyPI on or off"
     )
     update_check.add_argument("state", choices=(ON, OFF))
     update_check.set_defaults(handler=_set_update_check)
 
-    demo = commands.add_parser(
-        "demo", help="seal and verify a leaky and an honest churn model in a new folder"
+    demo = _add_command(
+        commands, "demo", "seal and verify a leaky and an honest churn model in a new folder"
     )
     demo.add_argument(
         "--dir",
@@ -166,6 +178,14 @@ def build_parser() -> argparse.ArgumentParser:
     # The demo keeps its keys in its own folder and leaves the user's Skeptic home alone.
     demo.set_defaults(handler=_demo, uses_home=False)
     return parser
+
+
+def _add_command(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]", name: str, summary: str
+) -> argparse.ArgumentParser:
+    """A subcommand whose summary is both its line in the list and its own --help text."""
+    description = f"{summary[0].upper()}{summary[1:]}."
+    return commands.add_parser(name, help=summary, description=description)
 
 
 def _add_config_option(parser: argparse.ArgumentParser) -> None:
@@ -202,6 +222,15 @@ def _positive_float(text: str) -> float:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        # Ctrl-C is the person's choice, not a crash: one line, no traceback, no update check.
+        print("skeptic: interrupted", file=sys.stderr)
+        return USER_ERROR_EXIT_CODE
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     exit_code = _run(parser, args)

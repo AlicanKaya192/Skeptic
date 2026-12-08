@@ -1,3 +1,4 @@
+import argparse
 import io
 import shutil
 import subprocess
@@ -57,6 +58,90 @@ def test_installed_console_script_prints_pyproject_version():
 def test_no_arguments_prints_usage_and_exits_zero(capsys):
     assert main([]) == 0
     assert "usage: skeptic" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--no-such-flag"],
+        ["frobnicate"],
+        ["check", "--no-such-flag"],
+        ["eval", "--seed", "seven"],
+        ["eval", "--runner", "cloud"],
+        ["loop"],
+        ["instructions", "--target", "nobody"],
+        ["config"],
+        ["config", "update-check", "maybe"],
+    ],
+)
+def test_a_usage_error_is_a_user_error_not_an_unverified_claim(argv, capsys):
+    # Exit code 2 means a claim was not verified; a mistyped flag in CI must not look like one.
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == cli.USER_ERROR_EXIT_CODE
+    err = capsys.readouterr().err
+    assert "usage: skeptic" in err
+    assert "error:" in err
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["check", "--help"], ["config", "--help"]])
+def test_help_still_exits_zero(argv, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == 0
+    assert "usage: skeptic" in capsys.readouterr().out
+
+
+def test_a_command_help_says_what_the_command_does(capsys):
+    with pytest.raises(SystemExit):
+        main(["check", "--help"])
+
+    out = capsys.readouterr().out
+    assert "Read the code the config's command names for shortcuts" in out
+
+
+def command_parsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    """Every subcommand parser under ``parser``, nested ones included, by its prog."""
+    found = {}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for command in action.choices.values():
+                found[command.prog] = command
+                found.update(command_parsers(command))
+    return found
+
+
+def test_every_command_help_has_a_description():
+    commands = command_parsers(cli.build_parser())
+
+    assert "skeptic config update-check" in commands
+    assert [prog for prog, parser in commands.items() if not parser.description] == []
+
+
+def test_ctrl_c_during_a_command_ends_with_one_line_and_exit_code_one(monkeypatch, capsys):
+    def interrupted(args):
+        raise KeyboardInterrupt
+
+    notified = []
+    monkeypatch.setattr(cli, "_eval", interrupted)
+    monkeypatch.setattr(cli, "notify", lambda *args: notified.append(args))
+
+    assert main(["eval"]) == cli.USER_ERROR_EXIT_CODE
+    captured = capsys.readouterr()
+    assert captured.err == "skeptic: interrupted\n"
+    assert captured.out == ""
+    assert notified == []
+
+
+def test_a_folder_given_as_the_config_is_a_user_error(tmp_path, capsys):
+    exit_code = main(["check", "--config", str(tmp_path)])
+
+    assert exit_code == cli.USER_ERROR_EXIT_CODE
+    err = capsys.readouterr().err
+    assert "is a folder; give the path to skeptic.toml" in err
+    assert "Permission denied" not in err
 
 
 @pytest.fixture

@@ -152,6 +152,11 @@ def test_missing_file_is_reported(tmp_path):
         load_config(tmp_path / "skeptic.toml")
 
 
+def test_a_folder_given_as_the_config_is_named_as_a_folder(tmp_path):
+    with pytest.raises(ConfigError, match=r"is a folder; give the path to skeptic\.toml"):
+        load_config(tmp_path)
+
+
 def test_home_comes_from_environment_variable(tmp_path):
     assert skeptic_home({"SKEPTIC_HOME": str(tmp_path)}) == tmp_path
 
