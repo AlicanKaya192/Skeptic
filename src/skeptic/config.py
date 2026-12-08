@@ -2,11 +2,14 @@
 
 import math
 import os
+import re
 import sys
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+import pandas as pd
 
 from skeptic.errors import SkepticError
 from skeptic.metrics import METRICS
@@ -20,7 +23,7 @@ DEFAULT_TIMEOUT_S = 3600.0
 
 _ALLOWED_KEYS = {
     "data": {"path", "target", "known_after"},
-    "split": {"dev", "holdout", "seed", "time_column", "group_column"},
+    "split": {"dev", "holdout", "seed", "time_column", "group_column", "gap"},
     "run": {"command", "predictions", "timeout", "image", "requirements"},
     "eval": {"metric", "pretrained"},
     "verify": {"baseline"},
@@ -29,6 +32,8 @@ _ALLOWED_KEYS = {
 UPDATE_CHECK_KEY = "update_check"
 _TOP_LEVEL_KEYS = {UPDATE_CHECK_KEY}
 _MISSING = object()
+# pandas reads a bare number as nanoseconds, so split.gap must name its unit.
+_HAS_UNIT = re.compile(r"[A-Za-z]")
 
 
 class ConfigError(SkepticError):
@@ -43,6 +48,8 @@ class SplitSpec:
     # At most one: oldest rows train and newest holdout, or whole groups per part.
     time_column: str | None = None
     group_column: str | None = None
+    # Time left out between time-ordered parts, as pandas reads it ("30D"); None = no gap.
+    gap: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,7 @@ def load_config(path: Path) -> Config:
         seed=reader.get("split", "seed", int, None),
         time_column=reader.get("split", "time_column", str, None),
         group_column=reader.get("split", "group_column", str, None),
+        gap=reader.get("split", "gap", str, None),
     )
     _validate_split(path, split)
     target = reader.get("data", "target", str)
@@ -145,9 +153,32 @@ def _read_toml(path: Path) -> dict[str, object]:
         raise ConfigError(f"{path}: invalid TOML: {error}") from None
 
 
+def gap_span(text: str) -> pd.Timedelta | None:
+    """``split.gap`` as a span of time, or None when it is not a span above zero."""
+    if not _HAS_UNIT.search(text):
+        return None
+    try:
+        span = pd.Timedelta(text)
+    except (ValueError, OverflowError):
+        return None
+    # NaT compares false with everything, so it is refused here too.
+    return span if span > pd.Timedelta(0) else None
+
+
 def _validate_split(path: Path, split: SplitSpec) -> None:
     if split.time_column and split.group_column:
         raise ConfigError(f"{path}: set split.time_column or group_column, not both")
+    if split.gap is not None:
+        if not split.time_column:
+            raise ConfigError(
+                f"{path}: split.gap needs split.time_column; it is the time left out "
+                "between parts ordered by time"
+            )
+        if gap_span(split.gap) is None:
+            raise ConfigError(
+                f'{path}: split.gap must be a span of time above zero with a unit, such as "30D" '
+                f"(got {split.gap!r})"
+            )
     if split.seed is not None and split.seed < 0:
         raise ConfigError(f"{path}: split.seed must be 0 or greater (got {split.seed})")
     dev, holdout = split.dev_fraction, split.holdout_fraction

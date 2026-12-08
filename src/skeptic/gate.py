@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from skeptic._files import file_state
-from skeptic.config import Config, ConfigError
+from skeptic.config import Config, ConfigError, gap_span
 from skeptic.evaluate import PredictionsError, evaluate, read_predictions
 from skeptic.runner._access import forbidden_access
 from skeptic.runner.base import CommandSpec, Limits, Runner, RunResult
@@ -108,10 +108,27 @@ def check_sealed_settings(config: Config, manifest: VaultManifest) -> None:
             f"data.known_after is {sorted(config.known_after)} but the project was sealed with "
             f"{sorted(manifest.known_after)}; it is fixed at seal"
         )
+    if not _same_gap(config.split.gap, manifest.gap):
+        raise ConfigError(
+            f"split.gap is {_describe_gap(config.split.gap)} but the project was sealed with "
+            f"{_describe_gap(manifest.gap)}; it is fixed at seal"
+        )
 
 
 def _describe(baseline: str | None) -> str:
     return "no baseline" if baseline is None else repr(baseline)
+
+
+def _same_gap(configured: str | None, sealed: str | None) -> bool:
+    # "7D" and "7 days" are one span; a manifest sealed before split.gap holds None.
+    if configured is None or sealed is None:
+        return configured == sealed
+    span = gap_span(configured)
+    return span is not None and span == gap_span(sealed)
+
+
+def _describe_gap(gap: str | None) -> str:
+    return "no gap" if gap is None else repr(gap)
 
 
 def _scored_evals(entries: list[dict[str, object]]) -> int:

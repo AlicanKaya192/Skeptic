@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from skeptic import __version__
 from skeptic._files import atomic_write_bytes
-from skeptic.config import Config, ConfigError, SplitSpec
+from skeptic.config import Config, ConfigError, SplitSpec, gap_span
 from skeptic.errors import SkepticError
 from skeptic.ledger import Ledger
 from skeptic.metrics import METRICS
@@ -102,6 +102,8 @@ class VaultManifest:
     baseline_sha256: dict[str, str] = field(default_factory=dict)
     # Columns dropped from train, dev and holdout; manifests sealed before this field have none.
     known_after: list[str] = field(default_factory=list)
+    # split.gap; manifests sealed before this field were split without a gap.
+    gap: str | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,7 @@ def _write_vault(config: Config, home: Path, project_id: str, plan: SplitPlan) -
         baseline=config.baseline,
         baseline_sha256=command_files(config.baseline, config.workspace),
         known_after=list(config.known_after),
+        gap=config.split.gap,
     )
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.
@@ -227,6 +230,7 @@ def _write_vault(config: Config, home: Path, project_id: str, plan: SplitPlan) -
             "sha256": digests,
             "time_column": config.split.time_column,
             "group_column": config.split.group_column,
+            "gap": config.split.gap,
         },
     )
     # Written last: a workspace manifest means the seal finished.
@@ -464,6 +468,8 @@ def _split(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> _Split:
         raise DatasetError(
             f"dataset has {total} rows, too few to give train, dev and holdout at least one each"
         )
+    if spec.gap is not None:
+        return _split_with_gap(frame, spec, dev_rows, holdout_rows)
     order, cuts = _row_order(frame, spec, seed)
     holdout_end = _first_cut_at_or_after(cuts, holdout_rows)
     dev_end = _first_cut_at_or_after(cuts, holdout_rows + dev_rows)
@@ -484,12 +490,47 @@ def _row_order(frame: pd.DataFrame, spec: SplitSpec, seed: int) -> tuple[np.ndar
     rng = np.random.default_rng(seed)
     every_row = np.arange(len(frame) + 1)
     if spec.time_column:
-        times = pd.to_datetime(_column(frame, spec.time_column), errors="raise")
         # Newest rows first: the holdout is the future, train the past.
-        return np.argsort(-times.to_numpy().astype("int64"), kind="stable"), every_row
+        times = _times(frame, spec.time_column)
+        return np.argsort(-times.astype("int64"), kind="stable"), every_row
     if spec.group_column:
         return _group_order(_column(frame, spec.group_column), rng)
     return rng.permutation(len(frame)), every_row
+
+
+def _split_with_gap(
+    frame: pd.DataFrame, spec: SplitSpec, dev_rows: int, holdout_rows: int
+) -> _Split:
+    """Newest rows to holdout, then dev, then train, at least ``split.gap`` apart.
+
+    A row closer than the gap to the oldest row of the next part goes to no part, so no
+    time stamp is shared by two parts. Dev and holdout keep their share of the rows;
+    train gives up the rows the gaps take. Without a gap the split of 0.2.0 is kept.
+    """
+    times = _times(frame, spec.time_column)
+    # A span in numpy's terms, so it is compared in the time column's own unit.
+    gap = gap_span(spec.gap).to_timedelta64()
+    order = np.argsort(-times.astype("int64"), kind="stable")
+    holdout, rest = order[:holdout_rows], order[holdout_rows:]
+    rest = rest[times[rest] <= times[holdout].min() - gap]
+    dev, rest = rest[:dev_rows], rest[dev_rows:]
+    _check_rows_left(dev, "dev", spec.gap)
+    train = rest[times[rest] <= times[dev].min() - gap]
+    _check_rows_left(train, "train", spec.gap)
+    return _Split(train=frame.iloc[train], dev=frame.iloc[dev], holdout=frame.iloc[holdout])
+
+
+def _check_rows_left(rows: np.ndarray, part: str, gap: str) -> None:
+    if len(rows) == 0:
+        raise DatasetError(
+            f"split.gap of {gap} leaves no rows for the {part} part; use a shorter gap or "
+            "data that spans more time"
+        )
+
+
+def _times(frame: pd.DataFrame, name: str) -> np.ndarray:
+    # pandas picks the unit (seconds, microseconds, ...), so these are datetime64, not numbers.
+    return pd.to_datetime(_column(frame, name), errors="raise").to_numpy()
 
 
 def _column(frame: pd.DataFrame, name: str) -> pd.Series:
