@@ -6,7 +6,7 @@ branding:
 
 inputs:
   version:
-    description: skeptic-ml version to install, such as 0.3.0; empty installs the latest release. Pin it.
+    description: skeptic-ml version to install, such as 0.3.0; empty installs the version of the tag the action is used at, such as @v0.3.0. Needed when the action is used at a branch or a commit.
     required: false
     default: ""
   config:
@@ -30,12 +30,17 @@ runs:
       shell: bash
       env:
         SKEPTIC_VERSION: ${{ inputs.version }}
+        SKEPTIC_ACTION_REF: ${{ github.action_ref }}
       run: |
-        if [ -n "$SKEPTIC_VERSION" ]; then
-          python -m pip install --disable-pip-version-check "skeptic-ml==$SKEPTIC_VERSION"
-        else
-          python -m pip install --disable-pip-version-check skeptic-ml
+        if [ -z "$SKEPTIC_VERSION" ]; then
+          if [[ "$SKEPTIC_ACTION_REF" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            SKEPTIC_VERSION="${BASH_REMATCH[1]}"
+          else
+            echo "::error::skeptic-ml has no pinned version: the action is used at '$SKEPTIC_ACTION_REF', not at a release tag such as v0.3.0; set the version input, such as version: 0.3.0"
+            exit 1
+          fi
         fi
+        python -m pip install --disable-pip-version-check "skeptic-ml==$SKEPTIC_VERSION"
     - name: Run skeptic check
       shell: bash
       env:

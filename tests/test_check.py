@@ -254,10 +254,13 @@ def test_the_action_installs_skeptic_and_runs_check_without_inputs_in_scripts():
     # so a crafted value cannot become shell code.
     for line in text.splitlines():
         if "${{" in line:
-            assert re.fullmatch(r"\s+(?!run:)[\w-]+: \$\{\{ inputs\.[\w-]+ \}\}", line), line
+            assert re.fullmatch(
+                r"\s+(?!run:)[\w-]+: \$\{\{ (inputs\.[\w-]+|github\.action_ref) \}\}", line
+            ), line
     if yaml is not None:
         action = yaml.safe_load(text)
         assert set(action["inputs"]) == {"version", "config", "python-version"}
+        # Empty: the version comes from the tag the action is used at.
         assert action["inputs"]["version"]["default"] == ""
         assert action["inputs"]["config"]["default"] == "skeptic.toml"
         steps = action["runs"]["steps"]
@@ -275,3 +278,20 @@ def test_the_action_installs_skeptic_and_runs_check_without_inputs_in_scripts():
     assert "uses: actions/setup-python@" in text
     assert "skeptic-ml" in text
     assert "skeptic check --config" in text
+
+
+def test_the_action_installs_a_pinned_version_only():
+    text = (ROOT / "action.yml").read_text(encoding="utf-8")
+    install = text[text.index("- name: Install skeptic-ml") : text.index("- name: Run skeptic check")]
+
+    # Every install names one version: never the latest release.
+    installs = re.findall(r"pip install .*", install)
+    assert installs
+    assert all('"skeptic-ml==$SKEPTIC_VERSION"' in line for line in installs), installs
+    # The version input first, then the tag the action is used at, such as @v0.3.0.
+    assert re.search(r"^\s+SKEPTIC_VERSION: \$\{\{ inputs\.version \}\}$", install, re.M)
+    assert re.search(r"^\s+SKEPTIC_ACTION_REF: \$\{\{ github\.action_ref \}\}$", install, re.M)
+    assert r'[[ "$SKEPTIC_ACTION_REF" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]' in install
+    assert 'SKEPTIC_VERSION="${BASH_REMATCH[1]}"' in install
+    # Used at a branch or a commit with no version: fail and say to set it.
+    assert re.search(r'echo "::error::.*set the version input.*"\n\s+exit 1', install)
