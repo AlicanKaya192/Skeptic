@@ -234,7 +234,7 @@ def row_keys(frame: pd.DataFrame, columns: list[str]) -> pd.Series:
 def strongest_columns(train: pd.DataFrame, target: str) -> list[tuple[str, float]]:
     """The columns that alone predict the target best on these rows, strongest first.
 
-    For the hint ``skeptic init`` prints from the whole dataset before sealing; it is not a
+    For the hint ``skeptic init`` prints from the training rows before sealing; it is not a
     finding.
     """
     labels = train[target]

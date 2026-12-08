@@ -16,9 +16,10 @@ from project_files import (
     write_config_file,
     write_dataset,
 )
-from skeptic import cli
+from skeptic import cli, update
 from skeptic.cli import main
-from skeptic.vault import read_manifest
+from skeptic.config import load_config
+from skeptic.vault import plan_split, read_manifest
 
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 SUBPROCESS_TIMEOUT_S = 30
@@ -280,3 +281,33 @@ def test_init_names_strong_columns_before_it_seals(tmp_path, home, capsys):
 
     output = capsys.readouterr().out
     assert output.index("outcome_after (1.00)") < output.index("Sealed")
+
+
+def test_strong_column_hint_does_not_read_the_holdout_rows(tmp_path, home, capsys):
+    # The column gives the target away on the holdout rows only; elsewhere it is constant.
+    dataset = write_dataset(tmp_path / "raw" / "data.csv")
+    config_path = write_config_file(tmp_path / "project", dataset)
+    text = config_path.read_text(encoding="utf-8").replace("holdout = 0.2", "holdout = 0.5")
+    config_path.write_text(text, encoding="utf-8")
+    holdout = plan_split(load_config(config_path), home).parts.holdout.index
+    frame = pd.read_csv(dataset)
+    frame["holdout_only"] = 0.5
+    frame.loc[holdout, "holdout_only"] = frame.loc[holdout, "churned"]
+    frame.to_csv(dataset, index=False)
+
+    assert main(["init", "--config", str(config_path)]) == 0
+
+    assert "holdout_only" not in capsys.readouterr().out
+
+
+def test_dry_run_skips_the_update_check_so_it_writes_nothing(tmp_path, home, capsys, monkeypatch):
+    monkeypatch.delenv("SKEPTIC_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr("skeptic.cli.__version__", "0.2.0")
+    monkeypatch.setattr(update, "_stdout_is_terminal", lambda: True)
+    monkeypatch.setattr(update, "http_get", lambda url, agent: b"{}")
+    config_path = write_config_file(tmp_path / "project", write_dataset(tmp_path / "data.csv"))
+
+    assert main(["init", "--dry-run", "--config", str(config_path)]) == 0
+
+    assert not home.exists()

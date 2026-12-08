@@ -177,8 +177,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     exit_code = _run(parser, args)
-    config_path = getattr(args, "config", Path(CONFIG_FILENAME))
-    notify(__version__, skeptic_home(), _project_allows_update_check(config_path))
+    # A dry run writes nothing, not even the update check's record in the Skeptic home.
+    if not getattr(args, "dry_run", False):
+        config_path = getattr(args, "config", Path(CONFIG_FILENAME))
+        notify(__version__, skeptic_home(), _project_allows_update_check(config_path))
     return exit_code
 
 
@@ -207,8 +209,8 @@ def _project_allows_update_check(config_path: Path) -> bool:
 def _init(args: argparse.Namespace) -> int:
     config, home = load_config(args.config), skeptic_home()
     plan = plan_split(config, home)
-    # Printed, never written to a file: the hint reads every row, the holdout's too.
-    _print_strong_columns(plan.frame, config.target)
+    # Train rows only, as from train.csv: an agent may run init, and the holdout stays unseen.
+    _print_strong_columns(plan.parts.train, config.target)
     warnings = preseal_warnings(plan.frame, config.target, config.split)
     for warning in warnings:
         print(f"skeptic: warning: {warning}", file=sys.stderr)
@@ -251,9 +253,9 @@ def _answered_yes(question: str) -> bool:
         return False
 
 
-def _print_strong_columns(frame: pd.DataFrame, target: str) -> None:
+def _print_strong_columns(train: pd.DataFrame, target: str) -> None:
     """A hint, not a finding: whether a column is known before the outcome is not in the data."""
-    strong = strongest_columns(frame, target)
+    strong = strongest_columns(train, target)
     if not strong:
         return
     named = ", ".join(f"{name} ({strength:.2f})" for name, strength in strong)
