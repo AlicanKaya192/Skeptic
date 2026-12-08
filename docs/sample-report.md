@@ -8,6 +8,7 @@
 |---|---|
 | Claimed gain (best of 3 dev evals, against the baseline) | +0.2761 (dev 0.7761 against 0.5000) |
 | Verified gain on the holdout | not measured: the holdout was not opened |
+| Dev-to-holdout gap | not measured |
 | Baseline | constant prediction (chance) |
 | Findings | 4 blocking, 2 warnings, 1 note |
 | Runner | local (not isolated: same user, same machine) |

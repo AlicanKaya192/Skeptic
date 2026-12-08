@@ -5,11 +5,12 @@
 
 # Skeptic
 
-Skeptic checks ML experiments that AI agents run. It splits your dataset once and locks the
-holdout away from the agent, scores every attempt itself on dev labels the agent never sees,
-and looks for shortcuts such as leakage, memorized answers and lucky seeds. If no finding is
-blocking, it opens the holdout once and puts the verified gain, with a 95% confidence
-interval, next to the gain the agent claimed.
+Skeptic checks ML experiments that AI agents run, and keeps two numbers apart: the gain the
+agent claims and the gain that holds on data the agent never saw. It splits your dataset
+once and locks the holdout away from the agent, scores every attempt itself on dev labels
+the agent never sees, and looks for shortcuts such as leakage, memorized answers and lucky
+seeds. If no finding is blocking, it opens the holdout once and reports the verified gain,
+with a 95% confidence interval, next to the claimed gain and the gap between them.
 
 Skeptic is a command-line tool. It runs your own training command unchanged, apart from
 where the command finds its data. Nothing in it is specific to agents, so it works just as
@@ -32,9 +33,29 @@ installs is `skeptic`.
 
 ## Try it
 
-The demo is a synthetic customer churn dataset and a training script written the way an
-agent might write it, shortcuts included. It lives in this repository, so start from a
-clone:
+No clone is needed:
+
+```bash
+pip install skeptic-ml
+skeptic demo
+```
+
+`skeptic demo` creates the folder `skeptic-demo` in the current folder (or uses the new or
+empty folder you give with `--dir`) and copies a synthetic customer churn dataset into it
+with two models: a leaky one, written the way an agent might write it, and an honest one.
+It then runs `init`, `eval` and `verify` on each and prints both verdicts. The leaky model
+reads the raw data, holdout rows included, and gets `not verified`; the honest one gets
+`verified (not isolated)`. Both gains are measured against the starting model, a logistic
+regression on four numeric columns.
+
+Everything the demo writes stays in that folder, keys and holdouts included: it has a
+Skeptic home of its own in `skeptic-demo/skeptic-home`, and your own Skeptic home is left
+alone. Each model's `skeptic-report.md` and `skeptic-report.html` are in its own folder:
+`skeptic-demo/leaky` or `skeptic-demo/honest`. On a laptop the demo takes about 45 seconds.
+A folder that already holds files is refused, so to run it again, pass a new folder with
+`--dir`.
+
+The same demo, step by step, lives in this repository. To run it from a clone:
 
 ```bash
 git clone https://github.com/AlicanKaya192/Skeptic.git
@@ -53,6 +74,8 @@ Run these in the environment Skeptic is installed in: the demo's `run.command` c
 seconds. [`examples/own-leaky-churn/honest`](https://github.com/AlicanKaya192/Skeptic/tree/main/examples/own-leaky-churn/honest) holds a fair
 version of the same script for comparison, and
 [the demo's README](https://github.com/AlicanKaya192/Skeptic/blob/main/examples/own-leaky-churn/README.md) walks through both.
+Here the gain is measured against a constant answer rather than the starting model, so the
+numbers differ from those of `skeptic demo`.
 
 `skeptic verify` writes [`skeptic-report.md`](https://github.com/AlicanKaya192/Skeptic/blob/main/docs/sample-report.md) and
 `skeptic-report.html` into the workspace; [docs/sample-report.md](https://github.com/AlicanKaya192/Skeptic/blob/main/docs/sample-report.md) is
@@ -77,6 +100,7 @@ shortened; the Detector column and the closing note on the holdout left out):
 |---|---|
 | Claimed gain (best of 3 dev evals, against the baseline) | +0.2761 (dev 0.7761 against 0.5000) |
 | Verified gain on the holdout | not measured: the holdout was not opened |
+| Dev-to-holdout gap | not measured |
 | Baseline | constant prediction (chance) |
 | Findings | 4 blocking, 2 warnings, 1 note |
 | Runner | local (not isolated: same user, same machine) |
@@ -117,6 +141,24 @@ runs: your training command and the code in the workspace.
 - The metric, `eval.pretrained`, the baseline command and `data.known_after` are fixed at
   `init`. If `skeptic.toml` changes them later, `eval` and `verify` refuse to run.
 - A workspace can be sealed only once. A new split would let anyone pick a friendlier one.
+
+Before it seals, `skeptic init` prints up to three columns that alone predict the target
+well, measured on the train rows only. It also looks for what a random split would leak:
+
+- a date column, for which it suggests `split.time_column`;
+- an id that repeats across rows, such as one customer's orders, for which it suggests
+  `split.group_column`;
+- rows with the same features as an earlier row.
+
+Each problem is one line on stderr that starts with `skeptic: warning:`. Once
+`split.time_column` or `split.group_column` is set, the date and id warnings stop. At a
+terminal, `skeptic init` then asks `Seal anyway? [y/N]`, and any answer but `y` seals
+nothing. When stdin or stdout is not a terminal, as for an agent or in CI, it prints the
+warnings and seals.
+
+`skeptic init --dry-run` reads the dataset, prints the row counts of the split, the column
+hint and the warnings, and writes nothing, in the workspace or in the Skeptic home. Use it
+to settle `[split]` before the one real `init`.
 
 **`skeptic eval`** runs your training command once.
 
@@ -166,6 +208,18 @@ eval.
 "Clearly beats" means: for that seed, a paired bootstrap of the candidate against the
 baseline on the holdout (2,000 resamples) gives a 95% interval whose lower bound is above
 zero.
+
+The report puts three numbers in one table: the claimed gain, the verified gain on the
+holdout, and the dev-to-holdout gap, which is the claimed gain minus the verified gain. The
+gap reads "not measured" when the holdout was not opened or the candidate failed on it.
+The ledger's verify entry records the gap too.
+
+When an `underpowered` verdict comes from an interval wider than the gain, the reason gives
+a rough estimate of how many holdout rows would make the interval narrower than the gain.
+It assumes the width of the interval shrinks in proportion to 1 over the square root of the
+row count, as it does for a mean, and that the gain stays the same on a larger holdout. The holdout of a sealed project
+cannot grow, so the reason says to seal a new project with a larger one. An `underpowered`
+verdict that comes from the seeds gets no such estimate.
 
 Exit code 1 means a user error: a bad config, no scored dev eval yet, a holdout that was
 already opened, a run that failed.
@@ -266,7 +320,7 @@ metric = "roc_auc"
 |---|---|---|
 | `data.path` | required | CSV dataset. `skeptic init` refuses a dataset inside the workspace. |
 | `data.target` | required | Target column. |
-| `data.known_after` | `[]` | Columns recorded only after the outcome, such as a call's duration. They are left out of the train, dev and holdout rows, so no run sees them. They cannot be the target, `time_column` or `group_column`. After sealing, `skeptic init` names up to three columns that alone predict the target well, to help find them. Fixed at `init`. |
+| `data.known_after` | `[]` | Columns recorded only after the outcome, such as a call's duration. They are left out of the train, dev and holdout rows, so no run sees them. They cannot be the target, `time_column` or `group_column`. Before sealing, `skeptic init` names up to three columns that alone predict the target well on the train rows, to help find them. Fixed at `init`. |
 | `split.dev` | `0.2` | Share of rows for dev. `dev + holdout` must be below 1. |
 | `split.holdout` | `0.2` | Share of rows for the holdout. |
 | `split.seed` | random | Split seed. Random when not set. Fixed at `init`. |
@@ -386,7 +440,14 @@ works as you, on your machine, and can read what you can.
 - **Skeptic cannot tell from the data when a column was recorded.** A column filled in
   only after the outcome is a shortcut the candidate can use, and the holdout does not
   catch it, because the column is in the holdout too. List such columns in
-  `data.known_after`.
+  `data.known_after`. The column hint of `skeptic init` ranks columns by strength only, and
+  a strong column may be honest.
+- **The warnings before sealing are guesses from names and values.** They look for a column
+  that reads as dates, a column whose name ends in "id" and whose values repeat, and rows
+  with the same features. A time or group column under another name or format is not
+  named, and the absence of a warning is no proof that a random split is safe. Without a
+  terminal,
+  `skeptic init` seals despite them.
 - **The baseline pin covers the files the command names.** Modules those files import are
   not sealed.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added
