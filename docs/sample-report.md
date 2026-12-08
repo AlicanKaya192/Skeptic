@@ -12,6 +12,7 @@
 | Baseline | constant prediction (chance) |
 | Findings | 4 blocking, 2 warnings, 1 note |
 | Runner | local (not isolated: same user, same machine) |
+| Run time (shown, not judged) | best dev eval 1.3 s; median of the other 2 scored dev evals 1.5 s |
 
 The holdout was not opened, because a blocking finding came first. It stays sealed and can still verify a fixed candidate.
 

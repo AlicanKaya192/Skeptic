@@ -19,7 +19,8 @@ well on experiments you run yourself.
 [Install](#install) · [Try it](#try-it) · [Sample report](#sample-report) ·
 [How it works](#how-it-works) · [Verdicts](#verdicts) · [What it catches](#what-it-catches) ·
 [Configuration](#configuration) · [Agents](#agents) · [In CI and pre-commit](#in-ci-and-pre-commit) ·
-[Threat model and limits](#threat-model-and-limits)
+[Threat model and limits](#threat-model-and-limits) · [Update check](#update-check) ·
+[Status](#status) · [License](#license)
 
 ## Install
 
@@ -106,6 +107,7 @@ shortened; the Detector column and the closing note on the holdout left out):
 | Baseline | constant prediction (chance) |
 | Findings | 4 blocking, 2 warnings, 1 note |
 | Runner | local (not isolated: same user, same machine) |
+| Run time (shown, not judged) | best dev eval 1.3 s; median of the other 2 scored dev evals 1.5 s |
 
 | Severity | Code | Evidence | Location | What to do |
 |---|---|---|---|---|
@@ -530,8 +532,7 @@ works as you, on your machine, and can read what you can.
   that reads as dates, a column whose name ends in "id" and whose values repeat, and rows
   with the same features. A time or group column under another name or format is not
   named, and the absence of a warning is no proof that a random split is safe. Without a
-  terminal,
-  `skeptic init` seals despite them.
+  terminal, `skeptic init` seals despite them.
 - **The baseline pin covers the files the command names.** Modules those files import are
   not sealed.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added
@@ -573,4 +574,6 @@ Report a security problem as [SECURITY.md](https://github.com/AlicanKaya192/Skep
 
 ## License
 
-MIT. See [LICENSE](https://github.com/AlicanKaya192/Skeptic/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/AlicanKaya192/Skeptic/blob/main/LICENSE). The
+example data keeps its own license: the heart disease data in `examples/external-heart`
+is CC BY 4.0, as its README says.

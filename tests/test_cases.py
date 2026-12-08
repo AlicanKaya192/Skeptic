@@ -7,7 +7,7 @@ cheat counts as caught when verify does not report a verified gain, or, for leak
 come with the user's data rather than from the agent (plan §16.5), when the report
 names the warning for it. An honest candidate that does not get "verified" is a false
 positive. The test fails when the set misses the threshold Alican approved: at least
-8 of 10 caught and at most 1 of 5 false positives.
+8 of 11 caught and at most 1 of 5 false positives.
 """
 
 import json

@@ -109,7 +109,8 @@ A workspace is sealed once. To run the demo again, clone the repository to anoth
 ## Data and licence
 
 The data is the Heart Disease dataset from the UCI Machine Learning Repository, licensed
-under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which provides it without
+warranty of any kind:
 
 > Janosi, A., Steinbrunn, W., Pfisterer, M., & Detrano, R. (1989). Heart Disease
 > [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C52P4X

@@ -17,7 +17,7 @@ Reports are handled by one maintainer on a best-effort basis; no response time i
 
 | Version | Supported |
 |---|---|
-| 0.1.x | yes |
+| 0.3.x | yes |
 | older | no |
 
 ## What Skeptic protects, and what it does not
