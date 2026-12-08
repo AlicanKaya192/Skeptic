@@ -151,12 +151,13 @@ well, measured on the train rows only. It also looks for what a random split wou
 - a date column, for which it suggests `split.time_column`;
 - an id that repeats across rows, such as one customer's orders, for which it suggests
   `split.group_column`;
-- rows with the same features as an earlier row.
+- rows with the same features as an earlier row, when they are at least 1% of the rows.
 
 Each problem is one line on stderr that starts with `skeptic: warning:`. Once
-`split.time_column` or `split.group_column` is set, the date and id warnings stop. At a
-terminal, `skeptic init` then asks `Seal anyway? [y/N]`, and any answer but `y` seals
-nothing. When stdin or stdout is not a terminal, as for an agent or in CI, it prints the
+`split.time_column` or `split.group_column` is set, the date and id warnings stop. When a
+date or id warning is printed at a terminal, `skeptic init` then asks
+`Seal anyway? [y/N]`, and any answer but `y` seals nothing. A warning about repeated
+rows alone is not followed by a question, since no split setting keeps them apart. When stdin or stdout is not a terminal, as for an agent or in CI, it prints the
 warnings and seals.
 
 `skeptic init --dry-run` reads the dataset, prints the row counts of the split, the column
