@@ -14,7 +14,7 @@ from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
 from skeptic.demo import DEFAULT_DIR, run_demo
 from skeptic.detectors.leakage import strongest_columns
 from skeptic.errors import SkepticError
-from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
+from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, noise_floor, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
 from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
 from skeptic.preseal import preseal_warnings
@@ -71,6 +71,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_SEED,
         help=f"seed passed to the command as {{seed}} (default: {DEFAULT_SEED})",
+    )
+    evaluate.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="runs under seeds SEED, SEED+1, ...; still one eval, scored by the first run, "
+        "with the spread of the runs shown as the noise floor (default: 1)",
     )
     _add_runner_option(evaluate)
     evaluate.set_defaults(handler=_eval)
@@ -276,9 +283,12 @@ def _print_strong_columns(train: pd.DataFrame, target: str) -> None:
 
 
 def _eval(args: argparse.Namespace) -> int:
+    if args.repeat < 1:
+        print(f"skeptic: error: --repeat must be 1 or more (got {args.repeat})", file=sys.stderr)
+        return USER_ERROR_EXIT_CODE
     config = load_config(args.config)
     runner = _make_runner(args.runner, config)
-    outcome = run_dev_eval(config, skeptic_home(), runner, args.seed)
+    outcome = run_dev_eval(config, skeptic_home(), runner, args.seed, args.repeat)
     _warn_forbidden_access(outcome)
     if outcome.status == SCORED:
         isolation = "isolated" if runner.isolated else "not isolated"
@@ -286,10 +296,24 @@ def _eval(args: argparse.Namespace) -> int:
             f"dev {outcome.metric} {outcome.score:.4f} "
             f"(eval #{outcome.number}, runner: {runner.name}, {isolation})"
         )
+        _print_noise_floor(outcome, args.seed)
         return SUCCESS_EXIT_CODE
     print(f"skeptic: error: {_failure_reason(outcome, config.run.timeout_s)}", file=sys.stderr)
     _print_candidate_output(outcome)
     return USER_ERROR_EXIT_CODE
+
+
+def _print_noise_floor(outcome: EvalOutcome, seed: int) -> None:
+    floor = noise_floor(outcome.repeat_scores)
+    if floor is None:
+        return
+    runs = len(outcome.repeat_scores)
+    print(f"noise floor ±{floor:.4f} (sd of {runs} runs, seeds {seed} to {seed + runs - 1})")
+    if outcome.previous_best is None:
+        return
+    change = outcome.score - outcome.previous_best
+    within = ", within noise" if abs(change) <= floor else ""
+    print(f"previous best dev {outcome.metric} {outcome.previous_best:.4f}: {change:+.4f}{within}")
 
 
 def _instructions(args: argparse.Namespace) -> int:

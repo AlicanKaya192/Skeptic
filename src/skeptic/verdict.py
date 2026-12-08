@@ -40,6 +40,10 @@ class Verdict:
     findings: tuple[Finding, ...]
     # None for verdicts made before Skeptic 0.3 recorded it.
     holdout_rows: int | None = None
+    # Seconds the best scored dev eval ran, and the other scored evals that recorded theirs.
+    # Shown, not judged: more time or steps under a fixed budget can raise a score (#651).
+    best_eval_s: float | None = None
+    other_eval_s: tuple[float, ...] = ()
 
     @property
     def gap(self) -> float | None:

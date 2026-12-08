@@ -7,6 +7,7 @@ be shared as it is. Everything the candidate could influence is escaped.
 
 import dataclasses
 import html
+import statistics
 from collections.abc import Mapping
 from pathlib import Path
 from string import Template
@@ -158,6 +159,21 @@ def _summary(verdict: Verdict) -> list[tuple[str, str]]:
             f"{counted(counts['info'], 'note')}",
         ),
         ("Runner", f"{verdict.runner} ({isolation})"),
+        *_run_time(verdict),
+    ]
+
+
+def _run_time(verdict: Verdict) -> list[tuple[str, str]]:
+    """The best eval's run time next to the others'; information, not a finding."""
+    if verdict.best_eval_s is None or not verdict.other_eval_s:
+        return []
+    others = verdict.other_eval_s
+    return [
+        (
+            "Run time (shown, not judged)",
+            f"best dev eval {verdict.best_eval_s:.1f} s; median of the other "
+            f"{counted(len(others), 'scored dev eval')} {statistics.median(others):.1f} s",
+        )
     ]
 
 

@@ -280,3 +280,20 @@ def test_gap_is_not_measured_without_a_holdout_gain(opened):
 
     assert unmeasured.gap is None
     assert "not measured" in gap_row(render(unmeasured))
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_report_shows_the_run_time_of_the_best_eval_next_to_the_others(fmt):
+    text = render(verdict(best_eval_s=12.0, other_eval_s=(9.0, 10.0, 30.0)), fmt)
+
+    row = next(line for line in text.splitlines() if "Run time" in line)
+    assert "12.0 s" in row
+    assert "10.0 s" in row  # median of the other three
+    assert "3 scored dev evals" in row
+
+
+@pytest.mark.parametrize(
+    "times", [{}, {"best_eval_s": 12.0}, {"other_eval_s": (9.0,)}], ids=["none", "best", "others"]
+)
+def test_report_has_no_run_time_line_without_both_times(times):
+    assert "Run time" not in render(verdict(**times))

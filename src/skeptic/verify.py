@@ -80,6 +80,8 @@ class _Audit:
     baseline: Predictor
     dev_evals: int
     best_score: float
+    best_eval_s: float | None = None
+    other_eval_s: tuple[float, ...] = ()
     baseline_dev_score: float = 0.0
     checked_runs: int = 0
     checked_baseline_runs: int = 0
@@ -194,6 +196,12 @@ def _prepare(config: Config, home: Path, runner: Runner) -> _Audit:
         baseline=_baseline(config, runner, limits),
         dev_evals=len(scored),
         best_score=best["score"],
+        best_eval_s=best.get("duration_s"),
+        other_eval_s=tuple(
+            data["duration_s"]
+            for data in scored
+            if data is not best and data.get("duration_s") is not None
+        ),
     )
 
 
@@ -264,6 +272,8 @@ def _conclude(
         seed_scores=scores.seeds if scores else (),
         findings=tuple(findings),
         holdout_rows=holdout_rows,
+        best_eval_s=audit.best_eval_s,
+        other_eval_s=audit.other_eval_s,
     )
     _record(audit.ledger, verdict)
     return verdict
