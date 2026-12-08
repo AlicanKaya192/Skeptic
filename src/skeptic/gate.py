@@ -65,7 +65,8 @@ def run_dev_eval(
     ledger = project_ledger(config.workspace, home)
     # Checked before the run so a broken ledger costs no training time; append and
     # verified_entries check again, since the candidate can reach the ledger while it runs.
-    previous_best = _best_score(ledger.verified_entries(), config.metric)
+    best = best_eval(scored_evals(ledger.verified_entries()), config.metric)
+    previous_best = None if best is None else best["score"]
 
     train, features = pd.read_csv(dev.train), pd.read_csv(dev.features)
     runs: list[_Run] = []
@@ -106,7 +107,7 @@ def run_dev_eval(
         data["repeat_scores"] = scores
         data["repeat_seeds"] = [seed + offset for offset in range(len(runs))]
     ledger.append(EVAL_EVENT, data)
-    number = _scored_evals(ledger.verified_entries()) if status == SCORED else None
+    number = len(scored_evals(ledger.verified_entries())) if status == SCORED else None
     return EvalOutcome(
         status,
         config.metric,
@@ -163,15 +164,21 @@ def _monitored(runs: list[_Run]) -> bool | None:
     return None if None in states else True
 
 
-def _best_score(entries: list[dict[str, object]], metric: str) -> float | None:
-    scores = [
-        entry["data"]["score"]
+def scored_evals(entries: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The data of every scored dev eval in the ledger, in the order recorded."""
+    return [
+        entry["data"]
         for entry in entries
         if entry.get("event") == EVAL_EVENT and entry["data"].get("status") == SCORED
     ]
-    if not scores:
+
+
+def best_eval(scored: list[dict[str, object]], metric: str) -> dict[str, object] | None:
+    """The best of ``scored`` under ``metric``, the first recorded on a tie; None if empty."""
+    if not scored:
         return None
-    return max(scores) if METRICS[metric].higher_is_better else min(scores)
+    sign = 1.0 if METRICS[metric].higher_is_better else -1.0
+    return max(scored, key=lambda data: sign * data["score"])
 
 
 def check_sealed_settings(config: Config, manifest: VaultManifest) -> None:
@@ -217,11 +224,3 @@ def _same_gap(configured: str | None, sealed: str | None) -> bool:
 
 def _describe_gap(gap: str | None) -> str:
     return "no gap" if gap is None else repr(gap)
-
-
-def _scored_evals(entries: list[dict[str, object]]) -> int:
-    return sum(
-        1
-        for entry in entries
-        if entry.get("event") == EVAL_EVENT and entry["data"].get("status") == SCORED
-    )

@@ -44,7 +44,6 @@ class SourceContext:
     workspace: Path
     sources: dict[str, str]
     dataset: Path | None = None
-    command: str | None = None
 
 
 class Predictor(Protocol):

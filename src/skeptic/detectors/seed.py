@@ -8,6 +8,7 @@ warning; it is not blocking on its own, since many dev looks also inflate a scor
 from collections.abc import Callable
 
 from skeptic.detectors.base import AuditContext, Finding
+from skeptic.gate import best_eval, scored_evals
 from skeptic.metrics import METRICS
 from skeptic.stats.reseed import fresh_seeds, reseed
 
@@ -23,16 +24,12 @@ class SeedDetector:
         self._seed_source = seed_source
 
     def check(self, context: AuditContext) -> list[Finding]:
-        scored = [
-            entry["data"]
-            for entry in context.ledger
-            if entry.get("event") == "eval" and entry["data"].get("status") == "ok"
-        ]
+        scored = scored_evals(context.ledger)
         seeds = {data["seed"] for data in scored}
         if len(seeds) < 2:
             return []
         sign = 1.0 if METRICS[context.metric].higher_is_better else -1.0
-        best = max(scored, key=lambda data: sign * data["score"])
+        best = best_eval(scored, context.metric)
         fresh = reseed(
             lambda seed: context.dev_score(
                 context.predictor.predict(context.train, context.dev_features, seed)

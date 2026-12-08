@@ -14,6 +14,7 @@ from project_files import (
     write_dataset,
 )
 from skeptic.cli import main
+from skeptic.gate import best_eval, scored_evals
 from skeptic.runner.base import CommandSpec, Limits
 from skeptic.runner.docker import engine_ready
 from skeptic.runner.local import LocalRunner
@@ -325,3 +326,24 @@ def test_a_workspace_sealed_before_known_after_existed_still_evaluates(tmp_path,
     exit_code = main(["eval", "--config", str(config_path)])
 
     assert exit_code == 0, capsys.readouterr().err
+
+
+def eval_entry(score, seed, status="ok", event="eval"):
+    return {"event": event, "data": {"status": status, "score": score, "seed": seed}}
+
+
+@pytest.mark.parametrize(("metric", "seed"), [("accuracy", 2), ("rmse", 1)])
+def test_the_best_eval_is_the_first_best_scored_dev_eval(metric, seed):
+    entries = [
+        eval_entry(0.6, 1),
+        eval_entry(0.9, 2),
+        eval_entry(0.9, 3),
+        eval_entry(0.99, 4, status="failed"),
+        eval_entry(0.1, 5, event="verify"),
+    ]
+
+    scored = scored_evals(entries)
+
+    assert [data["seed"] for data in scored] == [1, 2, 3]
+    assert best_eval(scored, metric)["seed"] == seed
+    assert best_eval([], metric) is None

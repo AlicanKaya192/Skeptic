@@ -52,7 +52,6 @@ def static_check(config: Config) -> StaticCheck:
         workspace=config.workspace,
         sources=sources,
         dataset=config.dataset,
-        command=config.run.command,
     )
     findings = [
         *(_module_not_read(module) for module in unread_modules),

@@ -33,7 +33,7 @@ from skeptic.detectors.tamper import DETECTOR as TAMPER
 from skeptic.detectors.tamper import access_findings
 from skeptic.errors import SkepticError
 from skeptic.evaluate import PredictionsError, evaluate
-from skeptic.gate import EVAL_EVENT, SCORED, check_sealed_settings
+from skeptic.gate import best_eval, check_sealed_settings, scored_evals
 from skeptic.ledger import Ledger
 from skeptic.metrics import METRICS
 from skeptic.runner._access import AccessLog, forbidden_access
@@ -161,14 +161,10 @@ def _prepare(config: Config, home: Path, runner: Runner) -> _Audit:
         raise already_opened_error(config.workspace, home)
     ledger = project_ledger(config.workspace, home)
     entries = ledger.verified_entries()
-    scored = [
-        entry["data"]
-        for entry in entries
-        if entry.get("event") == EVAL_EVENT and entry["data"].get("status") == SCORED
-    ]
-    if not scored:
+    scored = scored_evals(entries)
+    best = best_eval(scored, config.metric)
+    if best is None:
         raise VerifyError("the ledger holds no scored dev eval yet; run: skeptic eval")
-    best = max(scored, key=lambda data: _sign(config.metric) * data["score"])
     limits = Limits(timeout_s=config.run.timeout_s)
     candidate = CommandPredictor(
         runner, CommandSpec(config.run.command, config.workspace, config.run.predictions), limits
