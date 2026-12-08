@@ -150,7 +150,8 @@ def test_a_time_column_that_cannot_order_the_rows_is_a_dataset_error(tmp_path, v
         time_plan(tmp_path, values)
 
 
-def test_a_mixed_time_column_exits_one_before_anything_is_sealed(tmp_path, capsys):
+def test_a_mixed_time_column_exits_one_before_anything_is_sealed(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SKEPTIC_HOME", str(tmp_path / "home"))
     values = ["2025-01-01"] * (ROWS - 1) + ["2025-01-02T00:00:00+03:00"]
     path = write_config_file(tmp_path / "project", dataset_with(tmp_path, day=values))
     text = path.read_text(encoding="utf-8").replace("[split]\n", '[split]\ntime_column = "day"\n')
@@ -160,5 +161,9 @@ def test_a_mixed_time_column_exits_one_before_anything_is_sealed(tmp_path, capsy
 
     error = capsys.readouterr().err
     assert error.startswith("skeptic: error:")
+    assert "time column 'day'" in error
+    # pandas' advice on its own arguments means nothing to a Skeptic user.
+    assert "format=" not in error
     assert "Traceback" not in error
     assert not (tmp_path / "project" / ".skeptic").exists()
+    assert not (tmp_path / "home").exists()

@@ -535,11 +535,14 @@ def _times(frame: pd.DataFrame, name: str) -> np.ndarray:
     pandas picks the unit (seconds, microseconds, ...), so these are datetime64, not numbers.
     A column without a zone is returned as pandas reads it, so its split stays the same.
     """
+    column = _column(frame, name)
     try:
-        times = pd.to_datetime(_column(frame, name), errors="raise")
+        times = pd.to_datetime(column, errors="raise")
     except (ValueError, TypeError) as error:
+        # pandas follows its first line with advice on its own arguments; it is left out.
+        reason = str(error).partition("\n")[0]
         raise DatasetError(
-            f"time column '{name}' cannot be read as one kind of time: {error}; write every "
+            f"time column '{name}' cannot be read as one kind of time: {reason}; write every "
             "value as a date or time, all with the same time zone or all without one"
         ) from None
     if isinstance(times.dtype, pd.DatetimeTZDtype):
