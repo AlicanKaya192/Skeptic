@@ -63,6 +63,7 @@ def test_rows_shared_by_train_and_holdout_are_a_data_warning_even_with_new_ids()
     [duplicate] = [finding for finding in findings if finding.code == "leakage.duplicate_rows"]
     assert duplicate.severity == "warning"
     assert "5 holdout rows" in duplicate.evidence
+    assert "if they are copies of one record" in duplicate.evidence
 
 
 def test_column_that_almost_equals_the_target_is_a_warning():

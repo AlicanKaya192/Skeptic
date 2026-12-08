@@ -61,6 +61,6 @@ def _repeated_rows(features: pd.DataFrame) -> list[str]:
         return []
     return [
         f"same features as an earlier row: {counted(repeated, 'row')} "
-        f"({repeated / len(features):.0%}); a random split can put a row in train and its copy "
-        "in the holdout, where a score measures recall, not skill"
+        f"({repeated / len(features):.0%}); if they are copies of one record, a random split "
+        "can put one in train and another in the holdout, where a score measures recall, not skill"
     ]

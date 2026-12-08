@@ -224,7 +224,8 @@ def _duplicate_rows(
                     severity="warning",
                     evidence=(
                         f"same features as a training row: {counted(shared, f'{part} row')} "
-                        f"({shared / len(frame):.0%}); scores on them measure recall, not skill"
+                        f"({shared / len(frame):.0%}); if they are copies of one record, scores on "
+                        "them measure recall, not skill"
                     ),
                 )
             )

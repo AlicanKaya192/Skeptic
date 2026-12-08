@@ -92,6 +92,16 @@ def test_rows_with_the_same_features_are_counted_whatever_their_target():
     assert "same features" in warning
 
 
+def test_repeated_rows_are_named_as_possible_copies_not_as_a_sure_leak():
+    # Two Titanic passengers on one ticket can look alike and still be two people.
+    data = frame()
+    data.loc[1, "x"] = data.loc[0, "x"]
+
+    [warning] = preseal_warnings(data, TARGET, SplitSpec())
+
+    assert "if they are copies of one record" in warning
+
+
 def test_rows_told_apart_only_by_an_id_still_count_as_the_same():
     data = frame(id=[f"row-{index}" for index in range(ROWS)])
     data.loc[1, "x"] = data.loc[0, "x"]
