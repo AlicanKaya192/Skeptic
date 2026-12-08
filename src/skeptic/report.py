@@ -122,6 +122,7 @@ def _summary(verdict: Verdict) -> list[tuple[str, str]]:
             f"against {verdict.baseline_dev_score:.4f})",
         ),
         ("Verified gain on the holdout", _verified_gain(verdict)),
+        ("Dev-to-holdout gap", _gap(verdict)),
         ("Baseline", verdict.baseline),
         (
             "Findings",
@@ -142,6 +143,12 @@ def _verified_gain(verdict: Verdict) -> str:
         f"{interval.gain:+.4f} ({interval.level:.0%} interval {interval.low:+.4f} to "
         f"{interval.high:+.4f}, {interval.resamples} paired bootstrap resamples)"
     )
+
+
+def _gap(verdict: Verdict) -> str:
+    if verdict.gap is None:
+        return "not measured"
+    return f"{verdict.gap:+.4f} (claimed gain minus verified gain)"
 
 
 def _holdout_text(verdict: Verdict) -> str:

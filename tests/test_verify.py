@@ -122,6 +122,9 @@ def test_a_clean_good_candidate_is_verified_but_not_isolated_locally(tmp_path, h
     [entry] = [e for e in ledger_events(workspace) if e["event"] == "verify"]
     assert entry["data"]["status"] == "verified"
     assert entry["data"]["isolated"] is False
+    data = entry["data"]
+    assert data["gap"] == pytest.approx(data["claimed_gain"] - data["gain"])
+    assert "Dev-to-holdout gap" in report
 
 
 def test_holdout_opens_only_once(tmp_path, home, capsys):
@@ -317,7 +320,9 @@ def test_a_gain_that_only_the_agents_seed_shows_is_underpowered(tmp_path, home, 
 
     assert exit_code == 2
     assert "underpowered" in capsys.readouterr().out
-    assert "unseen seeds" in (workspace / REPORT).read_text(encoding="utf-8")
+    report = (workspace / REPORT).read_text(encoding="utf-8")
+    assert "unseen seeds" in report
+    assert "rough estimate" not in report
 
 
 def test_verify_without_a_scored_eval_asks_for_one(tmp_path, home, capsys):

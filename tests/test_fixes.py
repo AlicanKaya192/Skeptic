@@ -10,7 +10,7 @@ from skeptic.verify import _record
 from test_verdict import verdict
 
 SOURCE = Path(skeptic.__file__).parent
-# What verify has always written; the advice lives in the report only.
+# What verify writes (gap since 0.3); the advice lives in the report only.
 VERIFY_EVENT_FIELDS = {
     "status",
     "label",
@@ -26,6 +26,7 @@ VERIFY_EVENT_FIELDS = {
     "isolated",
     "holdout_opened",
     "blocking",
+    "gap",
 }
 
 
@@ -134,7 +135,7 @@ class _Ledger:
         self.events.append((event, data))
 
 
-def test_the_verify_event_in_the_ledger_has_the_same_fields_as_before():
+def test_the_verify_event_in_the_ledger_keeps_its_fields_and_adds_only_the_gap():
     ledger = _Ledger()
 
     _record(ledger, verdict(status=NOT_VERIFIED, opened=False))

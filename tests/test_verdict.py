@@ -223,3 +223,60 @@ def test_summary_counts_read_as_english_for_one_of_each():
     assert "1 blocking, 1 warning, 1 note" in text
     assert "best of 1 dev eval," in text
     assert "1 notes" not in text and "1 warnings" not in text
+
+
+def test_an_interval_too_wide_for_the_gain_says_how_many_holdout_rows_would_do():
+    # 200 * (0.10 / 0.05) ** 2
+    status, reason = judge([], interval(0.05, 0.01, 0.11), holdout_rows=200)
+
+    assert status == UNDERPOWERED
+    assert "about 800 holdout rows" in reason
+    assert "rough estimate" in reason
+    assert "seal a new project" in reason
+
+
+def test_a_gain_that_depends_on_the_seed_gets_no_row_estimate():
+    status, reason = judge([], interval(0.3, 0.2, 0.4), seed_lows=(-0.01,), holdout_rows=200)
+
+    assert status == UNDERPOWERED
+    assert "holdout rows" not in reason
+
+
+def test_verdict_keeps_the_rows_needed_when_the_interval_was_too_wide():
+    wide = verdict(status=UNDERPOWERED, interval=interval(0.05, 0.01, 0.11), holdout_rows=200)
+
+    assert wide.rows_needed == 800
+
+
+def test_verdict_has_no_rows_needed_when_the_seed_made_it_underpowered():
+    assert verdict(status=UNDERPOWERED, holdout_rows=200).rows_needed is None
+
+
+def test_verdict_made_without_holdout_rows_still_works():
+    assert verdict().holdout_rows is None
+    assert verdict(status=UNDERPOWERED, interval=interval(0.05, 0.01, 0.11)).rows_needed is None
+
+
+def gap_row(text):
+    return next(line for line in text.splitlines() if "Dev-to-holdout gap" in line)
+
+
+def test_report_shows_the_gap_between_the_claim_and_the_verified_gain():
+    # Claimed +0.36 on dev, verified +0.31 on the holdout.
+    assert "+0.0500" in gap_row(render(verdict()))
+
+
+def test_html_report_shows_the_gap_too():
+    text = render(verdict(), "html")
+
+    assert "Dev-to-holdout gap" in text
+    assert "+0.0500" in text
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_gap_is_not_measured_without_a_holdout_gain(opened):
+    # Opened but failed on the holdout, or never opened: no verified gain to compare with.
+    unmeasured = verdict(status=NOT_VERIFIED, opened=opened, interval=None)
+
+    assert unmeasured.gap is None
+    assert "not measured" in gap_row(render(unmeasured))

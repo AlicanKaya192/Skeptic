@@ -239,8 +239,12 @@ def _score_holdout(audit: _Audit, holdout: pd.DataFrame) -> _HoldoutScores:
 def _conclude(
     audit: _Audit, findings: list[Finding], opened: bool, scores: _HoldoutScores | None
 ) -> Verdict:
+    holdout_rows = audit.manifest.rows["holdout"]
     status, reason = judge(
-        findings, scores.interval if scores else None, scores.seed_lows if scores else ()
+        findings,
+        scores.interval if scores else None,
+        scores.seed_lows if scores else (),
+        holdout_rows,
     )
     verdict = Verdict(
         status=status,
@@ -259,6 +263,7 @@ def _conclude(
         baseline_holdout_score=scores.baseline if scores else None,
         seed_scores=scores.seeds if scores else (),
         findings=tuple(findings),
+        holdout_rows=holdout_rows,
     )
     _record(audit.ledger, verdict)
     return verdict
@@ -395,5 +400,6 @@ def _record(ledger: Ledger, verdict: Verdict) -> None:
             "isolated": verdict.isolated,
             "holdout_opened": verdict.holdout_opened,
             "blocking": [finding.code for finding in verdict.blocking],
+            "gap": verdict.gap,
         },
     )

@@ -3,6 +3,7 @@ import pytest
 
 from skeptic.stats.bootstrap import paired_bootstrap
 from skeptic.stats.multiple import holm
+from skeptic.stats.power import rows_needed
 from skeptic.stats.reseed import fresh_seeds, reseed
 
 FAST = 2000
@@ -148,3 +149,22 @@ def test_fresh_seeds_are_distinct_and_unpredictable():
 
     assert len(set(first)) == 5
     assert first != second
+
+
+def test_rows_needed_grows_with_the_square_of_width_over_gain():
+    # An interval twice as wide as the gain needs four times the rows to shrink to it.
+    assert rows_needed(gain=0.05, width=0.10, rows=200) == 800
+
+
+def test_rows_needed_takes_the_size_of_the_gain_whatever_its_sign():
+    assert rows_needed(gain=-0.05, width=0.10, rows=200) == 800
+
+
+def test_rows_needed_rounds_up_to_whole_rows():
+    # 100 * (0.10 / 0.03) ** 2 = 1111.1
+    assert rows_needed(gain=0.03, width=0.10, rows=100) == 1112
+
+
+def test_rows_needed_refuses_a_zero_gain():
+    with pytest.raises(ValueError, match="gain"):
+        rows_needed(gain=0.0, width=0.10, rows=200)
