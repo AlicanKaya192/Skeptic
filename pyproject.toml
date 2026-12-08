@@ -44,3 +44,7 @@ allowed-confusables = ["ı"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The demo's data; its models are modules of the package and ship as such.
+[tool.setuptools.package-data]
+"skeptic._demo" = ["*.csv"]

@@ -21,6 +21,9 @@ HTML = "html"
 FORMATS = (MARKDOWN, HTML)
 SEVERITY_ORDER = {"blocking": 0, "warning": 1, "info": 2}
 FINDING_COLUMNS = ("Severity", "Detector", "Code", "Evidence", "Location", "What to do")
+REPORT_NAME = "skeptic-report"
+REPORT_FILES = ((MARKDOWN, ".md"), (HTML, ".html"))
+LINE_END = "\n"
 
 _MARKDOWN = Template("""\
 # Skeptic report
@@ -80,6 +83,31 @@ def render(verdict: Verdict, fmt: str = MARKDOWN, paths: Mapping[Path, str] | No
         raise ValueError(f"unknown report format {fmt!r}; available: {', '.join(FORMATS)}")
     shown = _hide_paths(verdict, paths or {})
     return _markdown(shown) if fmt == MARKDOWN else _html(shown)
+
+
+def write_reports(verdict: Verdict, workspace: Path) -> list[Path]:
+    """Both reports, written in the workspace; returns their paths."""
+    # Reports are made to be shared, so folders that name a person get short names.
+    private = {workspace: ".", Path.home(): "~"}
+    written = []
+    for fmt, suffix in REPORT_FILES:
+        report = workspace / f"{REPORT_NAME}{suffix}"
+        report.write_text(render(verdict, fmt, private), encoding="utf-8", newline=LINE_END)
+        written.append(report)
+    return written
+
+
+def gain_line(verdict: Verdict) -> str:
+    """Claimed and verified gain in one line, as the command line prints it."""
+    evals = counted(verdict.dev_evals, "dev eval")
+    claimed = f"claimed {verdict.claimed_gain:+.4f} (best of {evals})"
+    interval = verdict.interval
+    if interval is None:
+        return f"{claimed}; holdout not opened"
+    return (
+        f"{claimed}, verified {interval.gain:+.4f} "
+        f"({interval.level:.0%} interval {interval.low:+.4f} to {interval.high:+.4f})"
+    )
 
 
 def _markdown(verdict: Verdict) -> str:

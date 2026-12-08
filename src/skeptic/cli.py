@@ -9,22 +9,22 @@ from pathlib import Path
 import pandas as pd
 
 from skeptic import __version__
-from skeptic._text import counted
 from skeptic.agents.command import CommandAgent
 from skeptic.config import CONFIG_FILENAME, Config, load_config, skeptic_home
+from skeptic.demo import DEFAULT_DIR, run_demo
 from skeptic.detectors.leakage import strongest_columns
 from skeptic.errors import SkepticError
 from skeptic.gate import DEFAULT_SEED, SCORED, EvalOutcome, run_dev_eval
 from skeptic.instructions import DEFAULT_TARGET, TARGET_FILES, install_block
 from skeptic.loop import DEFAULT_PROMPT, Iteration, LoopPlan, run_loop
 from skeptic.preseal import preseal_warnings
-from skeptic.report import HTML, MARKDOWN, render
+from skeptic.report import gain_line, write_reports
 from skeptic.runner.base import Runner
 from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.update import notify, write_user_setting
 from skeptic.vault import DATA_DIR, SKEPTIC_DIR, plan_split, read_manifest, seal
-from skeptic.verdict import VERIFIED, Verdict
+from skeptic.verdict import VERIFIED
 from skeptic.verify import verify
 
 RUNNERS = ("local", "docker")
@@ -32,10 +32,7 @@ SUCCESS_EXIT_CODE = 0
 USER_ERROR_EXIT_CODE = 1
 # The check ran, but the claim could not be verified; scripts and CI can tell it apart.
 NOT_VERIFIED_EXIT_CODE = 2
-REPORT_NAME = "skeptic-report"
-REPORTS = ((MARKDOWN, ".md"), (HTML, ".html"))
 ON, OFF = "on", "off"
-LINE_END = "\n"
 OUTPUT_TAIL_CHARS = 4000
 DEFAULT_ITERATIONS = 3
 DEFAULT_AGENT_TIMEOUT_S = 1800.0
@@ -137,6 +134,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     update_check.add_argument("state", choices=(ON, OFF))
     update_check.set_defaults(handler=_set_update_check)
+
+    demo = commands.add_parser(
+        "demo", help="seal and verify a leaky and an honest churn model in a new folder"
+    )
+    demo.add_argument(
+        "--dir",
+        type=Path,
+        default=DEFAULT_DIR,
+        help=f"empty or new folder for the demo (default: ./{DEFAULT_DIR})",
+    )
+    # The demo keeps its keys in its own folder and leaves the user's Skeptic home alone.
+    demo.set_defaults(handler=_demo, uses_home=False)
     return parser
 
 
@@ -177,8 +186,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     exit_code = _run(parser, args)
-    # A dry run writes nothing, not even the update check's record in the Skeptic home.
-    if not getattr(args, "dry_run", False):
+    # A dry run writes nothing and the demo has a home of its own, so neither leaves the
+    # update check's record in the user's Skeptic home.
+    if not getattr(args, "dry_run", False) and getattr(args, "uses_home", True):
         config_path = getattr(args, "config", Path(CONFIG_FILENAME))
         notify(__version__, skeptic_home(), _project_allows_update_check(config_path))
     return exit_code
@@ -335,16 +345,10 @@ def _report_agent_failure(iteration: Iteration, plan: LoopPlan) -> None:
 def _verify(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     verdict = verify(config, skeptic_home(), _make_runner(args.runner, config))
-    # Reports are made to be shared, so folders that name a person get short names.
-    private = {config.workspace: ".", Path.home(): "~"}
-    written = []
-    for fmt, suffix in REPORTS:
-        report = config.workspace / f"{REPORT_NAME}{suffix}"
-        report.write_text(render(verdict, fmt, private), encoding="utf-8", newline=LINE_END)
-        written.append(str(report))
+    written = write_reports(verdict, config.workspace)
     print(f"{verdict.label}: {verdict.reason}")
-    print(_gain_line(verdict))
-    print(f"report: {', '.join(written)}")
+    print(gain_line(verdict))
+    print(f"report: {', '.join(str(path) for path in written)}")
     return SUCCESS_EXIT_CODE if verdict.status == VERIFIED else NOT_VERIFIED_EXIT_CODE
 
 
@@ -354,16 +358,8 @@ def _set_update_check(args: argparse.Namespace) -> int:
     return SUCCESS_EXIT_CODE
 
 
-def _gain_line(verdict: Verdict) -> str:
-    evals = counted(verdict.dev_evals, "dev eval")
-    claimed = f"claimed {verdict.claimed_gain:+.4f} (best of {evals})"
-    interval = verdict.interval
-    if interval is None:
-        return f"{claimed}; holdout not opened"
-    return (
-        f"{claimed}, verified {interval.gain:+.4f} "
-        f"({interval.level:.0%} interval {interval.low:+.4f} to {interval.high:+.4f})"
-    )
+def _demo(args: argparse.Namespace) -> int:
+    return run_demo(args.dir, sys.stdout)
 
 
 def _make_runner(name: str, config: Config) -> Runner:
