@@ -96,8 +96,8 @@ def test_the_demo_keeps_its_vault_in_its_own_home(demo):
     target, real_home = demo["target"], demo["real_home"]
 
     assert snapshot(real_home) == demo["before"]
-    assert any((target / HOME_DIR / "projects").iterdir())
     for workspace in ("leaky", "honest"):
+        assert any((target / HOME_DIR / workspace / "projects").iterdir())
         assert not (target / HOME_DIR).is_relative_to(target / workspace)
 
 

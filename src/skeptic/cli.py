@@ -27,7 +27,15 @@ from skeptic.runner.docker import DockerRunner, ImageSpec
 from skeptic.runner.local import LocalRunner
 from skeptic.static_check import static_check
 from skeptic.update import notify, write_user_setting
-from skeptic.vault import DATA_DIR, SKEPTIC_DIR, plan_split, read_manifest, seal
+from skeptic.vault import (
+    DATA_DIR,
+    SKEPTIC_DIR,
+    SealOfSameData,
+    plan_split,
+    read_manifest,
+    seal,
+    seals_of_same_data,
+)
 from skeptic.verdict import VERIFIED
 from skeptic.verify import verify
 
@@ -269,7 +277,8 @@ def _init(args: argparse.Namespace) -> int:
     plan = plan_split(config, home)
     # Train rows only, as from train.csv: an agent may run init, and the holdout stays unseen.
     _print_strong_columns(plan.parts.train, config.target)
-    for warning in preseal_warnings(plan.frame, config.target, config.split):
+    earlier = _earlier_seals_warning(seals_of_same_data(home, plan.fingerprint))
+    for warning in preseal_warnings(plan.frame, config.target, config.split) + earlier:
         print(f"skeptic: warning: {warning}", file=sys.stderr)
     split = _split_line(plan.rows)
     if args.dry_run:
@@ -277,7 +286,7 @@ def _init(args: argparse.Namespace) -> int:
         return SUCCESS_EXIT_CODE
     # A person at the terminal decides what a [split] setting can fix; an agent or CI only
     # sees the warnings. No setting keeps repeated rows apart, so they are not asked about.
-    asks = split_warnings(plan.frame, config.target, config.split)
+    asks = split_warnings(plan.frame, config.target, config.split) + earlier
     if asks and _is_terminal() and not _answered_yes(SEAL_ANYWAY):
         print(
             "skeptic: nothing was sealed; set split.time_column or split.group_column in "
@@ -290,6 +299,27 @@ def _init(args: argparse.Namespace) -> int:
     print(f"Sealed {config.workspace}: {split}.")
     print(f"Data for the agent: {config.workspace / SKEPTIC_DIR / DATA_DIR}")
     return SUCCESS_EXIT_CODE
+
+
+def _earlier_seals_warning(seals: list[SealOfSameData]) -> list[str]:
+    """A copy of sealed data gets a new split, and its holdout shares rows with the old one."""
+    if not seals:
+        return []
+    sealed = f"this data was sealed before in {counted(len(seals), 'project')} in this Skeptic home"
+    opened = sum(1 for seal in seals if seal.holdout_opened)
+    if not opened:
+        return [
+            f"{sealed}; once one of these holdouts is opened, skeptic verify of the others "
+            "stops at a blocking finding"
+        ]
+    if len(seals) == 1:
+        looked = "its holdout was opened"
+    else:
+        looked = f"{opened} of their holdouts {'was' if opened == 1 else 'were'} opened"
+    return [
+        f"{sealed}, and {looked}; a new split puts some of those holdout rows in this "
+        "holdout, so skeptic verify here stops at a blocking finding"
+    ]
 
 
 def _split_line(rows: dict[str, int]) -> str:

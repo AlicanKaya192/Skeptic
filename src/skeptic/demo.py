@@ -84,7 +84,9 @@ def run_demo(target: Path, out: TextIO) -> int:
     print(f"Demo in {target}: one churn dataset, a leaky and an honest model.", file=out)
     verdicts = []
     for candidate in CANDIDATES:
-        verdict = _check(candidate, target / candidate.name, home, out)
+        # A home each: the two are separate stories, and sharing the data in one home would
+        # put a same-data finding in both reports.
+        verdict = _check(candidate, target / candidate.name, home / candidate.name, out)
         if verdict is None:
             return USER_ERROR_EXIT_CODE
         verdicts.append((candidate.name, verdict))

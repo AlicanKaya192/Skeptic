@@ -2,10 +2,11 @@
 
 The workspace (readable by the agent) gets ``.skeptic/data/train.csv`` and the dev rows
 without their target, plus a copy of ``manifest.json`` and the ledger. Dev labels, the
-holdout, the keys, the trusted manifest, the "holdout opened" marker and a registry of
-sealed workspaces live in the Skeptic home, outside the workspace, so deleting or editing
-workspace files cannot unlock a second split or a second look at the holdout. Dev labels
-and holdout are encrypted with AES-GCM, which also detects any change to the stored files.
+holdout, the keys, the trusted manifest, the "holdout opened" marker and registries of
+sealed workspaces and sealed datasets live in the Skeptic home, outside the workspace, so
+deleting or editing workspace files cannot unlock a second split or a second look at the
+holdout, and a copy of the data sealed in another workspace shows. Dev labels and holdout
+are encrypted with AES-GCM, which also detects any change to the stored files.
 """
 
 import hashlib
@@ -43,6 +44,7 @@ LEDGER_FILE = "ledger.jsonl"
 
 PROJECTS_DIR = "projects"
 WORKSPACES_DIR = "workspaces"
+DATASETS_DIR = "datasets"
 KEYS_FILE = "keys.json"
 DEV_LABELS_FILE = "dev_labels.enc"
 HOLDOUT_FILE = "holdout.enc"
@@ -104,6 +106,8 @@ class VaultManifest:
     known_after: list[str] = field(default_factory=list)
     # split.gap; manifests sealed before this field were split without a gap.
     gap: str | None = None
+    # dataset_fingerprint of the data as read; None in manifests sealed before Skeptic 0.3.1.
+    dataset_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +145,8 @@ class SplitPlan:
     frame: pd.DataFrame
     seed: int
     parts: _Split
+    # Of the dataset as read, so dropping other columns does not hide a copy.
+    fingerprint: str
 
     @property
     def rows(self) -> dict[str, int]:
@@ -154,13 +160,76 @@ class SplitPlan:
 def plan_split(config: Config, home: Path) -> SplitPlan:
     """Check the locations and the dataset and split it in memory; nothing is written."""
     _check_locations(config, home)
-    frame = _drop_known_after(_read_dataset(config.dataset, config.target), config)
+    raw = _read_dataset(config.dataset, config.target)
+    frame = _drop_known_after(raw, config)
     _check_metric_fits_target(frame[config.target], config.metric)
     seed = config.split.seed if config.split.seed is not None else secrets.randbelow(SEED_LIMIT)
     split = _split(frame, config.split, seed)
     if config.metric == "roc_auc":
         _check_both_classes_in_scored_parts(split, config.target)
-    return SplitPlan(frame=frame, seed=seed, parts=split)
+    return SplitPlan(frame=frame, seed=seed, parts=split, fingerprint=dataset_fingerprint(raw))
+
+
+def dataset_fingerprint(frame: pd.DataFrame) -> str:
+    """sha256 of the rows and column names, in any row or column order.
+
+    A copy re-saved with its rows shuffled or its columns moved gets the same fingerprint;
+    a copy with a row or a value changed does not.
+    """
+    columns = sorted(frame.columns, key=str)
+    rows = np.sort(pd.util.hash_pandas_object(frame[columns], index=False).to_numpy())
+    digest = hashlib.sha256(json.dumps([str(name) for name in columns]).encode("utf-8"))
+    digest.update(rows.tobytes())
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class SealOfSameData:
+    project_id: str
+    workspace: str
+    sealed_at: str
+    holdout_opened: bool
+
+
+def seals_of_same_data(
+    home: Path, fingerprint: str, exclude: str | None = None
+) -> list[SealOfSameData]:
+    """Projects in this home sealed from data with ``fingerprint``, oldest first."""
+    folder = home / DATASETS_DIR / fingerprint
+    if not folder.is_dir():
+        return []
+    seals = []
+    for path in folder.glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            project_id = record["project_id"]
+            secret_dir = _secret_dir(home, project_id)
+        except (ValueError, KeyError, TypeError) as error:
+            raise VaultIntegrityError(f"{path} is damaged: {error}") from None
+        if project_id == exclude:
+            continue
+        seals.append(
+            SealOfSameData(
+                project_id=project_id,
+                workspace=record.get("workspace", ""),
+                sealed_at=record.get("sealed_at", ""),
+                holdout_opened=(secret_dir / OPENED_MARKER).exists(),
+            )
+        )
+    return sorted(seals, key=lambda seal: seal.sealed_at)
+
+
+def _record_dataset(home: Path, manifest: VaultManifest, workspace: Path) -> None:
+    folder = home / DATASETS_DIR / str(manifest.dataset_fingerprint)
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {
+        "project_id": manifest.project_id,
+        "workspace": str(workspace.resolve()),
+        "sealed_at": manifest.created_at,
+    }
+    atomic_write_bytes(
+        folder / f"{manifest.project_id}.json", json.dumps(record, ensure_ascii=False).encode()
+    )
 
 
 def seal(config: Config, home: Path, plan: SplitPlan | None = None) -> VaultManifest:
@@ -215,6 +284,7 @@ def _write_vault(config: Config, home: Path, project_id: str, plan: SplitPlan) -
         baseline_sha256=command_files(config.baseline, config.workspace),
         known_after=list(config.known_after),
         gap=config.split.gap,
+        dataset_fingerprint=plan.fingerprint,
     )
     manifest_text = (json.dumps(asdict(manifest), indent=2, ensure_ascii=False) + "\n").encode()
     # The copy in the home is the trusted one; the workspace copy is for reading only.
@@ -233,6 +303,7 @@ def _write_vault(config: Config, home: Path, project_id: str, plan: SplitPlan) -
             "gap": config.split.gap,
         },
     )
+    _record_dataset(home, manifest, config.workspace)
     # Written last: a workspace manifest means the seal finished.
     atomic_write_bytes(_manifest_path(config.workspace), manifest_text)
     return manifest

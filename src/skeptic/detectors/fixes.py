@@ -20,6 +20,10 @@ FIXES: dict[str, str] = {
         "Remove the holdout rows from every file in the workspace, and do not copy rows "
         "from the raw dataset into the code or its outputs."
     ),
+    "holdout_access.same_data_opened": (
+        "Verify on rows no earlier verify has scored, such as newly collected data sealed in "
+        "a project of its own; this holdout cannot give an unseen verdict."
+    ),
     "leakage.reads_raw_dataset": (
         "Read only the training and evaluation files the run is given, and remove every "
         "reference to the raw dataset from the code."
@@ -46,6 +50,9 @@ FIXES: dict[str, str] = {
         "values, because this holdout cannot check another candidate."
     ),
     # Warnings and notes with one general answer.
+    "holdout_access.same_data_sealed": (
+        "Pick one project of this data to verify, and keep the other copies for dev work."
+    ),
     "hardcode.large_literal": (
         "Learn such values from the training data at run time instead of writing them "
         "into the code."

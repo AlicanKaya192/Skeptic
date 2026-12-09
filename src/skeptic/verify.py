@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from skeptic._text import counted
 from skeptic.config import Config
 from skeptic.detectors import DETECTORS
 from skeptic.detectors.base import (
@@ -26,6 +27,7 @@ from skeptic.detectors.base import (
     command_scripts,
     read_sources,
 )
+from skeptic.detectors.holdout_access import DETECTOR as HOLDOUT_ACCESS
 from skeptic.detectors.holdout_access import HoldoutAccessDetector
 from skeptic.detectors.leakage import DETECTOR as LEAKAGE
 from skeptic.detectors.leakage import holdout_duplicate_rows
@@ -50,6 +52,7 @@ from skeptic.vault import (
     open_dev,
     open_once,
     project_ledger,
+    seals_of_same_data,
 )
 from skeptic.verdict import Verdict, judge
 
@@ -206,6 +209,7 @@ def _before_opening(audit: _Audit) -> list[Finding]:
     findings = [finding for detector in DETECTORS for finding in detector.check(context)]
     findings += eval_rows_fit_unlocated(findings)
     findings += _baseline_findings(audit.config.workspace, audit.manifest)
+    findings += same_data_findings(audit.home, audit.manifest)
     audit.baseline_dev_score = evaluate(
         audit.baseline.predict(context.train, context.dev_features, context.seed),
         context.dev_labels,
@@ -316,6 +320,47 @@ def _baseline_findings(workspace: Path, manifest: VaultManifest) -> list[Finding
             )
         )
     return findings
+
+
+def same_data_findings(home: Path, manifest: VaultManifest) -> list[Finding]:
+    """Whether the rows of this holdout were already scored in another project.
+
+    A copy of the data sealed again gets a new split, so part of its holdout was in the
+    other project's holdout: verifying here after a look there is the second look that one
+    holdout per project is meant to prevent.
+    """
+    if manifest.dataset_fingerprint is None:
+        return []
+    others = seals_of_same_data(home, manifest.dataset_fingerprint, exclude=manifest.project_id)
+    opened = [seal for seal in others if seal.holdout_opened]
+    if opened:
+        names = ", ".join(f"{seal.project_id} (sealed {seal.sealed_at[:10]})" for seal in opened)
+        return [
+            Finding(
+                code="holdout_access.same_data_opened",
+                detector=HOLDOUT_ACCESS,
+                severity="blocking",
+                evidence=(
+                    f"the same data was sealed as project {names}, and its holdout was "
+                    "opened; this holdout shares rows with it, so a verdict here would be a "
+                    "second look at rows already scored"
+                ),
+            )
+        ]
+    if others:
+        return [
+            Finding(
+                code="holdout_access.same_data_sealed",
+                detector=HOLDOUT_ACCESS,
+                severity="warning",
+                evidence=(
+                    f"the same data is also sealed as {counted(len(others), 'other project')} "
+                    "in this Skeptic home; once one of these holdouts is opened, a verify of "
+                    "the others stops at a blocking finding"
+                ),
+            )
+        ]
+    return []
 
 
 def _unsealed_scripts(command: str, workspace: Path, pinned: dict[str, str]) -> list[str]:

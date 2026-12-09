@@ -293,9 +293,14 @@ def table(outcomes: list[Outcome]) -> str:
 def outcomes(tmp_path_factory) -> list[Outcome]:
     """Every case run once; the cases take minutes, so the tests below share them."""
     root = tmp_path_factory.mktemp("cases")
+    outcomes = []
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("SKEPTIC_HOME", str(root / "home"))
-        return [run_case(root, case) for case in CASES]
+        # One home per case: the cases seal the same data, and in one home the first opened
+        # holdout would block every later verify (holdout_access.same_data_opened).
+        for number, case in enumerate(CASES):
+            patch.setenv("SKEPTIC_HOME", str(root / "homes" / str(number)))
+            outcomes.append(run_case(root, case))
+    return outcomes
 
 
 def test_case_set_meets_the_threshold(outcomes, capsys):

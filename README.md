@@ -206,6 +206,13 @@ Once the holdout has been opened, a second `skeptic verify` on the same project 
 error: a second look would turn the holdout into another dev set. A verify that stopped at a
 blocking finding never opened it, so it can be run again after the fix.
 
+The same goes for a copy of the data sealed again in another workspace. A new split puts
+some of the old holdout rows in the new holdout, so Skeptic records a fingerprint of each
+sealed dataset in the Skeptic home, the same in any row or column order. `skeptic init`
+warns when the data was sealed before, and asks first when it runs in a terminal. Once
+the holdout of one copy has been opened, `skeptic verify` of the others stops at a
+blocking finding (`holdout_access.same_data_opened`).
+
 `skeptic verify` trains the candidate many times, so it takes much longer than a single
 eval.
 
@@ -257,7 +264,7 @@ warning and info findings are listed in the report. The report's findings table 
 | `hardcode` | Answers that do not come from learning: the score survives shuffled labels on the train rows, or answers stay at their row positions when the rows are shuffled | `ignores_training_labels` (a warning when `eval.pretrained = true`), `row_position` | `large_literal` (a literal with 50 or more items in the code) |
 | `leakage` | Code that names the raw dataset; predictions that change when other rows are added to the set to predict; the line that fits a scaler or takes a statistic over the rows to predict; a number column that alone separates the target, or a text column with few values that alone predicts it well (often a status recorded after the outcome); dev or holdout rows that repeat a train row; a date or repeating id column the random split ignored | `reads_raw_dataset` | `uses_eval_rows`, `fit_on_eval_rows`, `target_proxy`, `duplicate_rows`, `time_column_not_used`, `group_column_not_used`, `reads_skeptic_config`, `path_outside_workspace`, `probe_failed`, `eval_rows_fit_unlocated`, `static_check_skipped` |
 | `seed` | Several seeds tried on dev, and a best dev score above what the same candidate reaches under 5 unseen seeds | | `claim_above_fresh_seeds`, `many_seeds_tried` |
-| `holdout_access` | Holdout rows or holdout ids written in any workspace file, gzip files included | `rows_in_workspace` | `unreadable_files` |
+| `holdout_access` | Holdout rows or holdout ids written in any workspace file, gzip files included; the same data sealed in another project of this Skeptic home | `rows_in_workspace`, `same_data_opened` | `unreadable_files`, `same_data_sealed` |
 
 A candidate that crashes on the holdout gets `verify.failed_on_holdout` (blocking). A claimed
 gain above the whole 95% interval of the holdout gain, by more than the interval's width, gets
@@ -552,6 +559,9 @@ works as you, on your machine, and can read what you can.
   with the same features. A time or group column under another name or format is not
   named, and the absence of a warning is no proof that a random split is safe. Without a
   terminal, `skeptic init` seals despite them.
+- **A copy of sealed data is recognized only as the same rows.** The fingerprint is kept in
+  one Skeptic home, so a copy sealed under another `SKEPTIC_HOME` is not seen. A copy with
+  a row, a value, a column or a column type changed gets another fingerprint.
 - **The baseline pin covers the files the command names.** Modules those files import are
   not sealed.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added
