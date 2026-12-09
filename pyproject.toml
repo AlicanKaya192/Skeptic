@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skeptic-ml"
-version = "0.3.0"
+version = "0.3.1"
 description = "Catches cheating and data leakage in agent-run ML experiments and verifies the claimed gain with confidence intervals."
 readme = "README.md"
 license = "MIT"

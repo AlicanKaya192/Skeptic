@@ -488,7 +488,7 @@ machine for that.
 ```yaml
 repos:
   - repo: https://github.com/AlicanKaya192/Skeptic
-    rev: v0.3.0
+    rev: v0.3.1
     hooks:
       - id: skeptic-check
 ```
@@ -503,12 +503,12 @@ Check out the code first:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: AlicanKaya192/Skeptic@v0.3.0
+  - uses: AlicanKaya192/Skeptic@v0.3.1
 ```
 
 Its inputs are `version` (the `skeptic-ml` version to install), `config` (default
 `skeptic.toml`) and `python-version` (default `3.12`). Without `version` it installs the
-release named by the tag after `@`, so `@v0.3.0` installs `skeptic-ml` 0.3.0 and a new
+release named by the tag after `@`, so `@v0.3.1` installs `skeptic-ml` 0.3.1 and a new
 release cannot change the result for the same code. Used with a branch or a commit instead
 of a tag, it needs `version` and stops without it.
 
@@ -561,7 +561,7 @@ works as you, on your machine, and can read what you can.
   terminal, `skeptic init` seals despite them.
 - **A copy of sealed data is recognized only as the same rows.** The fingerprint is kept in
   one Skeptic home, so a copy sealed under another `SKEPTIC_HOME` is not seen. A copy with
-  a row, a value, a column or a column type changed gets another fingerprint.
+  a row, a value, a column or a column type changed gets a different fingerprint.
 - **The baseline pin covers the files the command names.** Modules those files import are
   not sealed.
 - **For the holdout, models are trained on the train rows only.** Dev rows are not added
